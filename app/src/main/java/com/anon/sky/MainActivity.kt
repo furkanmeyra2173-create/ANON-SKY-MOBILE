@@ -1,9 +1,13 @@
 package com.anon.sky
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -56,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.anon.sky.voice.VoiceAgentController
 import com.anon.sky.control.RootCapabilityProbe
 import com.anon.sky.control.RootState
 import com.anon.sky.control.accessibility.AccessibilityCapability
@@ -103,6 +108,30 @@ private fun SkyDashboard() {
     }
     var selectedTab by remember { mutableStateOf(0) }
     var screenReport by remember { mutableStateOf<String?>(null) }
+    var voiceStatus by remember { mutableStateOf("Sesli komut için hazır") }
+    var heardCommand by remember { mutableStateOf<String?>(null) }
+    var partialCommand by remember { mutableStateOf<String?>(null) }
+    var isListening by remember { mutableStateOf(false) }
+    val voiceController = remember(context) {
+        VoiceAgentController(
+            context = context,
+            onListeningChanged = { isListening = it },
+            onPartialResult = { partialCommand = it },
+            onFinalResult = {
+                heardCommand = it
+                partialCommand = null
+                voiceStatus = "Ses tanındı · AI Core bağlantısı sonraki aşamada"
+            },
+            onError = { voiceStatus = it; partialCommand = null }
+        )
+    }
+    DisposableEffect(voiceController) { onDispose { voiceController.destroy() } }
+    val microphonePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) voiceController.startListening()
+        else voiceStatus = "Mikrofon izni verilmedi"
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -181,6 +210,17 @@ private fun SkyDashboard() {
 
             when (selectedTab) {
                 0 -> {
+                    VoiceAgentCard(
+                        isListening = isListening,
+                        status = voiceStatus,
+                        recognizedText = partialCommand ?: heardCommand,
+                        onMicClick = {
+                            if (isListening) voiceController.stopListening()
+                            else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+                                voiceController.startListening()
+                            else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    )
                     CoreStatusCard()
                     Text(
                         "CİHAZ KONTROL MOTORLARI",
@@ -282,6 +322,52 @@ private fun SkyDashboard() {
                 )
             }
             Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+
+@Composable
+private fun VoiceAgentCard(
+    isListening: Boolean,
+    status: String,
+    recognizedText: String?,
+    onMicClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF10213A))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("VOICE AGENT", color = Color(0xFF83BFFF), fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (isListening) Color(0xFF174B78) else Color(0xFF142D4B)
+            ) {
+                Icon(Icons.Outlined.Hub, contentDescription = "Sesli ajan",
+                    tint = Color(0xFF55B9FF), modifier = Modifier.padding(22.dp).size(42.dp))
+            }
+            Text(if (isListening) "Seni dinliyorum..." else "Konuşarak görev ver",
+                fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            recognizedText?.let {
+                Surface(modifier = Modifier.fillMaxWidth(), color = Color(0xFF0B1728),
+                    shape = RoundedCornerShape(12.dp)) {
+                    Text("ALGILANAN SES\n$it", modifier = Modifier.padding(12.dp),
+                        color = Color(0xFFD8E9FA), fontSize = 13.sp)
+                }
+            }
+            Button(onClick = onMicClick, modifier = Modifier.fillMaxWidth()) {
+                Text(if (isListening) "Dinlemeyi bitir" else "Mikrofona bas ve konuş")
+            }
+            Text("Bu aşama Türkçe konuşmayı metne dönüştürür. AI görev yürütme henüz bağlanmadı.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 16.sp)
         }
     }
 }
