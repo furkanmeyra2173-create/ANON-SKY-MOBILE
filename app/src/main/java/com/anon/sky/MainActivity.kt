@@ -75,6 +75,7 @@ import com.anon.sky.control.RootState
 import com.anon.sky.control.accessibility.AccessibilityCapability
 import com.anon.sky.control.accessibility.AccessibilityRuntime
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 
 private val SkyColors: ColorScheme = darkColorScheme(
@@ -130,6 +131,8 @@ private fun SkyDashboard() {
     var executionFeedback by remember { mutableStateOf<String?>(null) }
     var stepResults by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var taskHistory by remember { mutableStateOf<List<String>>(emptyList()) }
+    var taskExecutionJob by remember { mutableStateOf<Job?>(null) }
+    var isTaskRunning by remember { mutableStateOf(false) }
     val keyStore = remember(context) { ProviderKeyStore(context) }
     var selectedProvider by remember {
         mutableStateOf(AIProvider.fromName(context.getSharedPreferences("anon_sky_settings", 0).getString("selected_provider", null)))
@@ -300,9 +303,12 @@ private fun SkyDashboard() {
                             plan = plan,
                             feedback = executionFeedback,
                             stepResults = stepResults,
+                            isTaskRunning = isTaskRunning,
                             accessibilityReady = accessibilityEnabled && AccessibilityRuntime.isConnected,
                             onExecute = { index, step ->
-                                scope.launch {
+                                if (!isTaskRunning) taskExecutionJob = scope.launch {
+                                    isTaskRunning = true
+                                    try {
                                     val result = if (step.action == com.anon.sky.agent.AgentAction.WAIT) {
                                         val waitMs = (step.value.toLongOrNull() ?: 1000L).coerceIn(250L, 5000L)
                                         delay(waitMs)
@@ -323,9 +329,16 @@ private fun SkyDashboard() {
                                         stepResults = stepResults + (index to combined)
                                         taskHistory = taskHistory + ("Doğrulama " + (index + 1) + ": " + verification)
                                     }
+                                    } finally {
+                                        isTaskRunning = false
+                                        taskExecutionJob = null
+                                    }
                                 }
                             },
                             onCancel = {
+                                taskExecutionJob?.cancel()
+                                taskExecutionJob = null
+                                isTaskRunning = false
                                 pendingPlan = null
                                 stepResults = emptyMap()
                                 executionFeedback = "Görev kullanıcı tarafından iptal edildi."
@@ -476,6 +489,7 @@ private fun ActionApprovalCard(
     plan: com.anon.sky.agent.AgentPlan,
     feedback: String?,
     stepResults: Map<Int, String>,
+    isTaskRunning: Boolean,
     accessibilityReady: Boolean,
     onExecute: (Int, com.anon.sky.agent.AgentStep) -> Unit,
     onCancel: () -> Unit
@@ -502,7 +516,7 @@ private fun ActionApprovalCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                     Button(
                         onClick = { onExecute(index, step) },
-                        enabled = !stepResults.containsKey(index) && (
+                        enabled = !isTaskRunning && !stepResults.containsKey(index) && (
                             step.action == com.anon.sky.agent.AgentAction.WAIT ||
                             (accessibilityReady && step.action in setOf(
                                 com.anon.sky.agent.AgentAction.INSPECT_SCREEN,
@@ -532,7 +546,7 @@ private fun ActionApprovalCard(
                 }
                 if (index != plan.steps.lastIndex) HorizontalDivider(color = Color(0xFF29415E))
             }
-            OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onCancel, enabled = true, modifier = Modifier.fillMaxWidth()) {
                 Text("Görevi iptal et")
             }
             feedback?.let {
