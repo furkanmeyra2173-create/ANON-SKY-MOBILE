@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.anon.sky.agent.AgentAction
 import com.anon.sky.agent.AgentStep
 import com.anon.sky.agent.AgentBrainResult
+import com.anon.sky.agent.CodeGenerationResult
 import com.anon.sky.agent.AIProvider
 import com.anon.sky.agent.MultiProviderBrain
 import com.anon.sky.agent.ProviderKeyStore
@@ -103,6 +104,26 @@ class SkyAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun detectRequestedCodeLanguage(request: String): String? {
+        val text = request.lowercase()
+        val codingIntent = listOf("kodla", "kod yaz", "code", "programla", "program yaz", "kaynak kod", "source code").any { text.contains(it) }
+        val language = when {
+            text.contains("html") || text.contains("htm") -> "HTML"
+            text.contains("javascript") || text.contains("java script") -> "JavaScript"
+            text.contains("typescript") -> "TypeScript"
+            text.contains("python") -> "Python"
+            text.contains("kotlin") -> "Kotlin"
+            text.contains("c++") || text.contains("cpp") -> "C++"
+            text.contains("c#") || text.contains("csharp") -> "C#"
+            text.contains("rust") -> "Rust"
+            text.contains("php") -> "PHP"
+            text.contains("sql") -> "SQL"
+            text.contains("css") -> "CSS"
+            else -> null
+        }
+        return language?.takeIf { codingIntent || text.contains("html") || text.contains("python") || text.contains("kotlin") || text.contains("c++") }
+    }
+
     /**
      * Bounded observe -> plan -> act -> observe loop.
      * Runs only after an explicit user voice command; destructive/high-impact
@@ -112,13 +133,35 @@ class SkyAccessibilityService : AccessibilityService() {
         val actionHistory = mutableListOf<String>()
         var observation = inspectForegroundWindow()
         voiceResponseEngine?.speak("Görevi planlıyorum.", language)
+        val codeLanguage = detectRequestedCodeLanguage(transcript)
+        val codeArtifact: CodeGenerationResult? = if (codeLanguage != null) {
+            voiceResponseEngine?.speak("Kodlama ajanı kaynak dosyayı hazırlıyor.", language)
+            try {
+                agentBrain.generateCode(transcript, codeLanguage)
+            } catch (error: Exception) {
+                voiceResponseEngine?.speak(
+                    "Kod üretimi tamamlanamadı: " + (error.message ?: "bilinmeyen hata"),
+                    language
+                )
+                return
+            }
+        } else null
+        if (codeArtifact != null && codeArtifact.code.length > MAX_INPUT_LENGTH) {
+            voiceResponseEngine?.speak(
+                "Üretilen kod tek bir ekranda güvenli şekilde yazılamayacak kadar büyük. Code Mode çalışma alanını kullan.",
+                language
+            )
+            return
+        }
         repeat(MAX_AUTONOMOUS_TURNS) { turn ->
             if (!currentCoroutineContext().isActive) return
             when (val result = agentBrain.analyzeTaskStep(
                 originalTask = transcript,
                 screenObservation = observation,
                 recentActions = actionHistory.joinToString("\n"),
-                detectedLanguage = language
+                detectedLanguage = language,
+                preparedFileName = codeArtifact?.fileName,
+                preparedCode = codeArtifact?.code
             )) {
                 AgentBrainResult.NotConfigured -> {
                     voiceResponseEngine?.speak("Seçili AI sağlayıcısının API anahtarı kayıtlı değil.", language)
