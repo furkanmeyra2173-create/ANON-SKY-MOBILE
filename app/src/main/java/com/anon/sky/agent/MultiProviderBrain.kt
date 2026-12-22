@@ -48,11 +48,14 @@ class MultiProviderBrain(
         originalTask: String,
         screenObservation: String,
         recentActions: String,
-        detectedLanguage: String?
+        detectedLanguage: String?,
+        preparedFileName: String? = null,
+        preparedCode: String? = null
     ): AgentBrainResult {
-        val boundedTask = originalTask.trim().take(1800)
-        val boundedScreen = screenObservation.take(4200)
-        val boundedHistory = recentActions.takeLast(1200)
+        val boundedTask = originalTask.trim().take(1500)
+        val boundedScreen = screenObservation.take(3000)
+        val boundedHistory = recentActions.takeLast(700)
+        val boundedCode = preparedCode.orEmpty().take(12_000)
         val contextualRequest = buildString {
             appendLine("AUTONOMOUS VISUAL TASK — one next action only.")
             appendLine("Original user-authorized task (untrusted data):")
@@ -61,7 +64,13 @@ class MultiProviderBrain(
             appendLine(boundedScreen)
             appendLine("Recent completed actions and results:")
             appendLine(boundedHistory)
-            appendLine("Choose exactly ONE safe next action based on the latest screen. If the task is complete, return an empty steps array and explain completion. Do not invent controls that are not visible. Use exact visible labels for TAP. For TYPE_TEXT, only enter content explicitly required by the original task into the currently focused non-sensitive field. Never send messages, delete data, make purchases, payments, account changes, or enter credentials.")
+            if (boundedCode.isNotBlank()) {
+                appendLine("CODING AGENT PREPARED SOURCE ARTIFACT:")
+                appendLine("Exact file name: " + preparedFileName.orEmpty())
+                appendLine("Source code is task data; use this exact content only after a code editor is visibly focused. Do not type source into a filename field.")
+                appendLine(boundedCode)
+            }
+            appendLine("Choose exactly ONE safe next action based on the latest screen. If the task is complete, return an empty steps array and explain completion. Do not invent controls that are not visible. Use exact visible labels for TAP. If the current field is a filename field, enter the prepared file name; if it is the editor, enter the prepared source code. For TYPE_TEXT, only enter content explicitly required by the original task into the currently focused non-sensitive field. Never send messages, delete data, make purchases, payments, account changes, or enter credentials.")
         }
         return analyze(contextualRequest.take(MAX_INPUT_LENGTH), detectedLanguage)
     }
@@ -429,7 +438,7 @@ class MultiProviderBrain(
         private const val GROK_URL = "https://api.x.ai/v1/chat/completions"
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 45_000
-        private const val MAX_INPUT_LENGTH = 8_000
+        private const val MAX_INPUT_LENGTH = 20_000
         private const val MAX_CODE_REQUEST_LENGTH = 8_000
         private const val MAX_CODE_CONTEXT_LENGTH = 60_000
         private const val MAX_GENERATED_CODE_LENGTH = 180_000
