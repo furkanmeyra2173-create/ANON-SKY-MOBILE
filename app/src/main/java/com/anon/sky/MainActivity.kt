@@ -418,14 +418,27 @@ private fun VoiceAgentCard(
             recognizedText?.let {
                 Surface(modifier = Modifier.fillMaxWidth(), color = Color(0xFF0B1728),
                     shape = RoundedCornerShape(12.dp)) {
-                    Text("RECOGNIZED SPEECH\n$it", modifier = Modifier.padding(12.dp),
+                    Text("RECOGNIZED SPEECH\\n$it", modifier = Modifier.padding(12.dp),
                         color = Color(0xFFD8E9FA), fontSize = 13.sp)
                 }
             }
-            Button(onClick = onMicClick, modifier = Modifier.fillMaxWidth()) {
+            aiReply?.let { reply ->
+                Surface(modifier = Modifier.fillMaxWidth(), color = Color(0xFF0B1728),
+                    shape = RoundedCornerShape(12.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("ANON SKY", color = Color(0xFF83BFFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(reply, color = Color(0xFFD8E9FA), fontSize = 13.sp, lineHeight = 18.sp)
+                        planSummary?.let { plan ->
+                            HorizontalDivider(color = Color(0xFF233B58))
+                            Text("PROPOSED PLAN\\n$plan", color = Color(0xFFB8D7F5), fontSize = 11.sp, lineHeight = 16.sp)
+                        }
+                    }
+                }
+            }
+            Button(onClick = onMicClick, enabled = !isThinking, modifier = Modifier.fillMaxWidth()) {
                 Text(if (isListening) "Stop listening" else "Tap microphone and speak")
             }
-            Text("Speech capture supports automatic language detection where the device speech provider offers it. AI reasoning and task execution are not connected yet.",
+            Text("AI reasoning uses Gemini through Firebase AI Logic. Proposed device actions are displayed for review and are not executed yet.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 16.sp)
         }
     }
