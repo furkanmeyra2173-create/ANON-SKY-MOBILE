@@ -129,6 +129,13 @@ class SkyAccessibilityService : AccessibilityService() {
      * Runs only after an explicit user voice command; destructive/high-impact
      * UI targets and sensitive text fields remain blocked by local checks.
      */
+    internal fun submitVoiceTask(transcript: String, language: String?): Boolean {
+        if (transcript.isBlank()) return false
+        activeTaskJob?.cancel()
+        activeTaskJob = agentScope.launch { runAutonomousTask(transcript, language) }
+        return true
+    }
+
     private suspend fun runAutonomousTask(transcript: String, language: String?) {
         val actionHistory = mutableListOf<String>()
         var observation = inspectForegroundWindow()
@@ -440,6 +447,8 @@ object AccessibilityRuntime {
         if (activeService === service) activeService = null
     }
     fun inspectActiveWindow(): String? = activeService?.inspectForegroundWindow()
+    fun submitVoiceTask(transcript: String, language: String?): Boolean =
+        activeService?.submitVoiceTask(transcript, language) ?: false
     fun executeApprovedStep(step: AgentStep): String = activeService?.executeApprovedStep(step)
         ?: "ANON SKY erişilebilirlik servisine bağlı değil. Android ayarlarından etkinleştir."
 }
