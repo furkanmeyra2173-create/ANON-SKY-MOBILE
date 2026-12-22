@@ -160,43 +160,25 @@ private fun SkyDashboard() {
                 heardCommand = text
                 partialCommand = null
                 if (language != null) detectedLanguage = language
-                scope.launch {
+                pendingPlan = null
+                agentPlanSummary = null
+                executionFeedback = null
+                stepResults = emptyMap()
+                if (!AccessibilityCapability.isEnabled(context) || !AccessibilityRuntime.isConnected) {
+                    agentReply = "Telefon kontrolü için ANON SKY Erişilebilirlik servisi etkin ve bağlı olmalı. Kontrol ekranındaki Accessibility Engine bölümünden Android ayarlarını açıp ANON SKY'ı etkinleştir."
+                    voiceStatus = "ORBIT / cihaz kontrol servisi bağlı değil"
+                    voiceResponseEngine.speak("Önce ANON SKY erişilebilirlik servisini etkinleştir.", language)
+                } else {
                     isThinking = true
-                    voiceStatus = "ANON SKY is analyzing your request..."
-                    when (val result = agentBrain.analyze(text, language)) {
-                        is AgentBrainResult.Success -> {
-                            pendingPlan = result.plan
-                            executionFeedback = null
-                            stepResults = emptyMap()
-                            taskHistory = listOf("Görev planı oluşturuldu: " + result.plan.intent)
-                            historyStore.replace(taskHistory)
-                            agentReply = result.plan.reply
-                            agentPlanSummary = if (result.plan.steps.isEmpty()) {
-                                "No device actions proposed."
-                            } else {
-                                result.plan.steps.mapIndexed { index, step ->
-                                    "${index + 1}. ${step.action}: ${step.description} " +
-                                        "· ${step.risk} · confirmation required"
-                                }.joinToString("\n")
-                            }
-                            voiceStatus = "AI reasoning completed · device actions are not executed"
-                            voiceResponseEngine.speak(
-                                result.plan.reply,
-                                result.plan.language.takeUnless { it == "und" } ?: language
-                            )
-                        }
-                        AgentBrainResult.NotConfigured -> {
-                            agentReply = "No API Key is saved for the selected AI provider. Open Settings and add your Gemini, OpenAI or Grok key."
-                            pendingPlan = null
-                            agentPlanSummary = null
-                            voiceStatus = "API Key required · open AI provider settings"
-                        }
-                        is AgentBrainResult.Failure -> {
-                            agentReply = result.message
-                            pendingPlan = null
-                            agentPlanSummary = null
-                            voiceStatus = "AI request failed"
-                        }
+                    voiceStatus = "Görev doğrudan cihaz kontrol motoruna gönderiliyor..."
+                    val accepted = AccessibilityRuntime.submitVoiceTask(text, language)
+                    if (accepted) {
+                        agentReply = "Komut görev motoruna gönderildi. ORBIT görevi yürütürken ekrandaki değişiklikleri izle."
+                        voiceStatus = "Otonom görev çalışıyor"
+                        recordTaskHistory("Sesli görev başlatıldı: " + text)
+                    } else {
+                        agentReply = "Görev servise iletilemedi. Erişilebilirlik servisini kapatıp yeniden etkinleştir."
+                        voiceStatus = "Görev motoru bağlantısı başarısız"
                     }
                     isThinking = false
                 }
@@ -439,9 +421,13 @@ private fun SkyDashboard() {
                     CapabilityCard(
                         title = "Accessibility Engine",
                         description = "Android erişilebilirlik izniyle ekran etkileşimi altyapısı.",
-                        status = if (accessibilityEnabled) "Etkin" else "Kullanıcı izni bekleniyor",
+                        status = when {
+                            AccessibilityRuntime.isConnected -> "Etkin · servis bağlı · ORBIT hazır"
+                            accessibilityEnabled -> "İzin açık · servis henüz bağlanmadı"
+                            else -> "Kullanıcı izni bekleniyor"
+                        },
                         icon = { Icon(Icons.Outlined.AccessibilityNew, contentDescription = null) },
-                        actionLabel = if (accessibilityEnabled) "Durumu yenile" else "Erişilebilirlik ayarlarını aç",
+                        actionLabel = if (AccessibilityRuntime.isConnected) "ORBIT bağlantısı aktif" else if (accessibilityEnabled) "Bağlantıyı yeniden kontrol et" else "Erişilebilirlik ayarlarını aç",
                         actionEnabled = true,
                         onAction = {
                             if (!accessibilityEnabled) {
