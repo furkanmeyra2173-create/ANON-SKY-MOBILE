@@ -102,7 +102,7 @@ class MultiProviderBrain(
         }
         val raw = withContext(Dispatchers.IO) {
             when (provider) {
-                AIProvider.GEMINI -> requestGemini(key, prompt)
+                AIProvider.GEMINI -> requestGemini(key, prompt, CODE_SYSTEM_INSTRUCTION)
                 AIProvider.OPENAI -> requestOpenAiCompatible(
                     OPENAI_URL, key, provider.defaultModel, prompt, provider, CODE_SYSTEM_INSTRUCTION
                 )
@@ -168,7 +168,11 @@ class MultiProviderBrain(
             )
         }
 
-    private fun requestGemini(key: String, prompt: String): String {
+    private fun requestGemini(
+        key: String,
+        prompt: String,
+        systemInstruction: String = AgentLanguagePolicy.SYSTEM_INSTRUCTION + JSON_OUTPUT_INSTRUCTION
+    ): String {
         val body = JSONObject()
             .put(
                 "contents",
@@ -176,6 +180,10 @@ class MultiProviderBrain(
                     JSONObject().put("role", "user")
                         .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
                 )
+            )
+            .put(
+                "systemInstruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
             )
             .put(
                 "generationConfig",
