@@ -18,6 +18,7 @@ import com.anon.sky.voice.VoiceResponseEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -112,7 +113,7 @@ class SkyAccessibilityService : AccessibilityService() {
         var observation = inspectForegroundWindow()
         voiceResponseEngine?.speak("Görevi planlıyorum.", language)
         repeat(MAX_AUTONOMOUS_TURNS) { turn ->
-            if (!agentScope.isActive) return
+            if (!currentCoroutineContext().isActive) return
             when (val result = agentBrain.analyzeTaskStep(
                 originalTask = transcript,
                 screenObservation = observation,
