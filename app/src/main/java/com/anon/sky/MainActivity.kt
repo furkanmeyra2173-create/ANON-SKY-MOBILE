@@ -401,7 +401,7 @@ private fun CoreStatusCard() {
                 shape = RoundedCornerShape(50)
             ) {
                 Text(
-                    "FOUNDATION BUILD  ·  v0.1.0",
+                    "VOICE FOUNDATION  ·  v0.3.0",
                     color = Color(0xFF9DD4FF),
                     fontSize = 10.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
