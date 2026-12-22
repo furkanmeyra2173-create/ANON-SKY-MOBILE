@@ -15,6 +15,9 @@ import com.anon.sky.agent.MultiProviderBrain
 import com.anon.sky.agent.ProviderKeyStore
 import com.anon.sky.voice.VoiceAgentController
 import com.anon.sky.voice.VoiceResponseEngine
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +31,7 @@ class SkyAccessibilityService : AccessibilityService() {
     private var voiceController: VoiceAgentController? = null
     private var voiceResponseEngine: VoiceResponseEngine? = null
     private var microphoneArmed = false
+    private var activeTaskJob: Job? = null
     private val agentBrain by lazy {
         val keyStore = ProviderKeyStore(this)
         MultiProviderBrain(keyStore) {
@@ -47,33 +51,8 @@ class SkyAccessibilityService : AccessibilityService() {
             onListeningChanged = { },
             onPartialResult = { },
             onFinalResult = { transcript, language ->
-                agentScope.launch {
-                    when (val result = agentBrain.analyze(transcript, language)) {
-                        is AgentBrainResult.Success -> {
-                            val plan = result.plan
-                            val openOnly = plan.steps.singleOrNull()?.takeIf {
-                                it.action == AgentAction.OPEN_APP && !it.requiresConfirmation
-                            }
-                            if (openOnly != null) {
-                                val execution = executeApprovedStep(openOnly)
-                                voiceResponseEngine?.speak(
-                                    if (execution.contains("komutu gönderildi", ignoreCase = true))
-                                        plan.reply.ifBlank { "Uygulama açılıyor." }
-                                    else execution,
-                                    plan.language
-                                )
-                            } else {
-                                val message = if (plan.steps.isEmpty()) plan.reply
-                                    else plan.reply + " Bu işlem için ANON SKY ana ekranındaki güvenlik onayı gerekiyor."
-                                voiceResponseEngine?.speak(message, plan.language)
-                            }
-                        }
-                        AgentBrainResult.NotConfigured ->
-                            voiceResponseEngine?.speak("Seçili AI sağlayıcısının API anahtarı kayıtlı değil. ANON SKY ayarlarından anahtarını ekle.", language)
-                        is AgentBrainResult.Failure ->
-                            voiceResponseEngine?.speak(result.message, language)
-                    }
-                }
+                activeTaskJob?.cancel()
+                activeTaskJob = agentScope.launch { runAutonomousTask(transcript, language) }
             },
             onLanguageDetected = { },
             onError = { message -> voiceResponseEngine?.speak(message, null) }
@@ -86,6 +65,8 @@ class SkyAccessibilityService : AccessibilityService() {
                 if (!microphoneArmed) voiceController?.stopListening()
             },
             onStop = {
+                activeTaskJob?.cancel()
+                activeTaskJob = null
                 voiceController?.stopListening()
                 voiceResponseEngine?.stop()
             },
@@ -108,6 +89,8 @@ class SkyAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        activeTaskJob?.cancel()
+        activeTaskJob = null
         orbitController?.destroy()
         orbitController = null
         voiceController?.destroy()
@@ -119,6 +102,69 @@ class SkyAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /**
+     * Bounded observe -> plan -> act -> observe loop.
+     * Runs only after an explicit user voice command; destructive/high-impact
+     * UI targets and sensitive text fields remain blocked by local checks.
+     */
+    private suspend fun runAutonomousTask(transcript: String, language: String?) {
+        val actionHistory = mutableListOf<String>()
+        var observation = inspectForegroundWindow()
+        voiceResponseEngine?.speak("Görevi planlıyorum.", language)
+        repeat(MAX_AUTONOMOUS_TURNS) { turn ->
+            if (!agentScope.isActive) return
+            when (val result = agentBrain.analyzeTaskStep(
+                originalTask = transcript,
+                screenObservation = observation,
+                recentActions = actionHistory.joinToString("\n"),
+                detectedLanguage = language
+            )) {
+                AgentBrainResult.NotConfigured -> {
+                    voiceResponseEngine?.speak("Seçili AI sağlayıcısının API anahtarı kayıtlı değil.", language)
+                    return
+                }
+                is AgentBrainResult.Failure -> {
+                    voiceResponseEngine?.speak(result.message, language)
+                    return
+                }
+                is AgentBrainResult.Success -> {
+                    val plan = result.plan
+                    val step = plan.steps.firstOrNull()
+                    if (step == null || step.action == AgentAction.NONE) {
+                        voiceResponseEngine?.speak(plan.reply.ifBlank { "Görev tamamlandı veya başka işlem gerekmiyor." }, plan.language)
+                        return
+                    }
+                    val resultText = when (step.action) {
+                        AgentAction.WAIT -> {
+                            val waitMs = step.value.toLongOrNull()?.coerceIn(250L, 5_000L) ?: 700L
+                            delay(waitMs)
+                            "Bekleme tamamlandı."
+                        }
+                        AgentAction.OPEN_APP, AgentAction.INSPECT_SCREEN, AgentAction.TAP,
+                        AgentAction.TYPE_TEXT, AgentAction.SCROLL -> executeApprovedStep(step)
+                        AgentAction.NONE -> "İşlem yok."
+                    }
+                    actionHistory += (turn + 1).toString() + ". " + step.action + ": " + step.description + " -> " + resultText
+                    val failed = listOf(
+                        "bulunamadı", "açılamadı", "tıklanamadı", "yazmayı kabul etmedi",
+                        "uygun değil", "güvenlik nedeniyle", "aktif ekran bulunamadı",
+                        "erişilebilirlik servisine bağlı değil"
+                    ).any { resultText.contains(it, ignoreCase = true) }
+                    if (failed) {
+                        voiceResponseEngine?.speak("İşlem burada durduruldu: " + resultText, plan.language)
+                        return
+                    }
+                    delay(ACTION_SETTLE_DELAY_MS)
+                    observation = inspectForegroundWindow()
+                    if (observation.startsWith("Aktif pencerenin arayüz bilgisi alınamadı")) {
+                        voiceResponseEngine?.speak("Ekran durumu okunamadığı için güvenli şekilde durdum.", plan.language)
+                        return
+                    }
+                }
+            }
+        }
+        voiceResponseEngine?.speak("Güvenlik sınırı nedeniyle görev için ayrılan adım sayısına ulaştım. Son ekranı kontrol et; devam komutu verebilirsin.", language)
+    }
     internal fun inspectForegroundWindow(): String {
         val root = rootInActiveWindow
             ?: return "Aktif pencerenin arayüz bilgisi alınamadı."
@@ -302,7 +348,9 @@ class SkyAccessibilityService : AccessibilityService() {
         const val MAX_NODES = 250
         const val MAX_RESULTS = 60
         const val MAX_LABEL_LENGTH = 180
-        const val MAX_INPUT_LENGTH = 240
+        const val MAX_INPUT_LENGTH = 12_000
+        const val MAX_AUTONOMOUS_TURNS = 12
+        const val ACTION_SETTLE_DELAY_MS = 650L
     }
 }
 
