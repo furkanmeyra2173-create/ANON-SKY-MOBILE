@@ -40,6 +40,11 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -63,7 +68,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.anon.sky.voice.VoiceAgentController
 import com.anon.sky.voice.VoiceResponseEngine
 import com.anon.sky.agent.AgentBrainResult
-import com.anon.sky.agent.FirebaseGeminiBrain
+import com.anon.sky.agent.AIProvider
+import com.anon.sky.agent.MultiProviderBrain
+import com.anon.sky.agent.ProviderKeyStore
 import com.anon.sky.control.RootCapabilityProbe
 import com.anon.sky.control.RootState
 import com.anon.sky.control.accessibility.AccessibilityCapability
@@ -119,7 +126,14 @@ private fun SkyDashboard() {
     var isThinking by remember { mutableStateOf(false) }
     var agentReply by remember { mutableStateOf<String?>(null) }
     var agentPlanSummary by remember { mutableStateOf<String?>(null) }
-    val agentBrain = remember(context) { FirebaseGeminiBrain(context) }
+    val keyStore = remember(context) { ProviderKeyStore(context) }
+    var selectedProvider by remember {
+        mutableStateOf(AIProvider.fromName(context.getSharedPreferences("anon_sky_settings", 0).getString("selected_provider", null)))
+    }
+    var apiKeyInput by remember { mutableStateOf("") }
+    var providerStatus by remember { mutableStateOf("Bir sağlayıcı seç ve kendi API Key'ini kaydet.") }
+    var testingProvider by remember { mutableStateOf(false) }
+    val agentBrain = remember(context, keyStore) { MultiProviderBrain(keyStore) { selectedProvider } }
     val voiceResponseEngine = remember(context) { VoiceResponseEngine(context) }
     DisposableEffect(voiceResponseEngine) { onDispose { voiceResponseEngine.shutdown() } }
     val voiceController = remember(context) {
@@ -269,7 +283,7 @@ private fun SkyDashboard() {
                             else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     )
-                    CoreStatusCard(aiConfigured = agentBrain.isConfigured)
+                    CoreStatusCard(aiConfigured = keyStore.hasKey(selectedProvider), providerName = selectedProvider.title)
                     Text(
                         "CİHAZ KONTROL MOTORLARI",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -364,9 +378,41 @@ private fun SkyDashboard() {
                     title = "Görev geçmişi",
                     detail = "Gemini görev planları sesli komutlardan üretiliyor. Güvenli onay ekranı, eylem yürütme ve doğrulama motoru sonraki aşamada eklenecek."
                 )
-                else -> EmptyState(
-                    title = "Sistem ayarları",
-                    detail = "AI sağlayıcıları, model yönlendirme, hafıza ve güvenlik ayarları sonraki aşamalarda eklenecek."
+                else -> ProviderSettingsScreen(
+                    selectedProvider = selectedProvider,
+                    apiKeyInput = apiKeyInput,
+                    status = providerStatus,
+                    hasSavedKey = keyStore.hasKey(selectedProvider),
+                    isTesting = testingProvider,
+                    onSelectProvider = { provider ->
+                        selectedProvider = provider
+                        context.getSharedPreferences("anon_sky_settings", 0).edit()
+                            .putString("selected_provider", provider.name).apply()
+                        apiKeyInput = ""
+                        providerStatus = "${provider.title} seçildi. Kendi API Key'ini gir."
+                    },
+                    onKeyChange = { apiKeyInput = it },
+                    onSave = {
+                        runCatching { keyStore.save(selectedProvider, apiKeyInput) }
+                            .onSuccess {
+                                apiKeyInput = ""
+                                providerStatus = "${selectedProvider.title} API Key güvenli depoya kaydedildi."
+                            }
+                            .onFailure { providerStatus = it.message ?: "API Key kaydedilemedi." }
+                    },
+                    onTest = {
+                        scope.launch {
+                            testingProvider = true
+                            providerStatus = "Bağlantı test ediliyor..."
+                            providerStatus = runCatching { agentBrain.testConnection(selectedProvider) }
+                                .getOrElse { it.message ?: "Bağlantı başarısız." }
+                            testingProvider = false
+                        }
+                    },
+                    onDelete = {
+                        keyStore.delete(selectedProvider)
+                        providerStatus = "${selectedProvider.title} API Key silindi."
+                    }
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -438,14 +484,14 @@ private fun VoiceAgentCard(
             Button(onClick = onMicClick, enabled = !isThinking, modifier = Modifier.fillMaxWidth()) {
                 Text(if (isListening) "Stop listening" else "Tap microphone and speak")
             }
-            Text("AI reasoning uses Gemini through Firebase AI Logic. Proposed device actions are displayed for review and are not executed yet.",
+            Text("AI reasoning uses your selected provider and your own API Key. Proposed device actions are displayed for review and are not executed yet.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 16.sp)
         }
     }
 }
 
 @Composable
-private fun CoreStatusCard(aiConfigured: Boolean) {
+private fun CoreStatusCard(aiConfigured: Boolean, providerName: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -463,12 +509,12 @@ private fun CoreStatusCard(aiConfigured: Boolean) {
                 letterSpacing = 2.sp
             )
             Text(
-                if (aiConfigured) "Firebase project detected" else "AI Core setup pending",
+                if (aiConfigured) "$providerName key saved" else "API Key required",
                 fontSize = 22.sp, fontWeight = FontWeight.Bold
             )
             Text(
-                if (aiConfigured) "Firebase app configuration found. App Check and live model access still require verification."
-                else "Gemini reasoning engine is integrated in code; Firebase project configuration is still required.",
+                if (aiConfigured) "Selected provider is ready for a live connection test."
+                else "Open Settings, choose Gemini, OpenAI or Grok, and save your own API Key.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp
             )
@@ -477,7 +523,7 @@ private fun CoreStatusCard(aiConfigured: Boolean) {
                 shape = RoundedCornerShape(50)
             ) {
                 Text(
-                    "GEMINI AI CORE  ·  v0.5.0",
+                    "MULTI-PROVIDER AI CORE  ·  BYOK",
                     color = Color(0xFF9DD4FF),
                     fontSize = 10.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -558,5 +604,83 @@ private fun EmptyState(title: String, detail: String) {
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         }
+    }
+}
+
+
+@Composable
+private fun ProviderSettingsScreen(
+    selectedProvider: AIProvider,
+    apiKeyInput: String,
+    status: String,
+    hasSavedKey: Boolean,
+    isTesting: Boolean,
+    onSelectProvider: (AIProvider) -> Unit,
+    onKeyChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onTest: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("AI PROVIDER SETTINGS", color = MaterialTheme.colorScheme.secondary,
+            fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        Text("Kendi AI anahtarını kullan", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("Gemini, OpenAI veya Grok sağlayıcısını seç. Her sağlayıcının anahtarı ayrı saklanır ve istediğin zaman geçiş yapabilirsin.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 19.sp)
+        AIProvider.entries.forEach { provider ->
+            OutlinedButton(
+                onClick = { onSelectProvider(provider) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isTesting
+            ) {
+                Text(
+                    text = (if (selectedProvider == provider) "●  " else "○  ") +
+                        provider.title + "  ·  " + provider.defaultModel
+                )
+            }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("${selectedProvider.title} API KEY", fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = onKeyChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("API Key") },
+                    placeholder = { Text(selectedProvider.keyHint) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                )
+                Button(onClick = onSave, enabled = apiKeyInput.isNotBlank() && !isTesting,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text("Kaydet")
+                }
+                OutlinedButton(onClick = onTest, enabled = hasSavedKey && !isTesting,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text(if (isTesting) "Test ediliyor..." else "Bağlantıyı test et")
+                }
+                if (hasSavedKey) {
+                    OutlinedButton(onClick = onDelete, enabled = !isTesting,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text("Bu sağlayıcının anahtarını sil")
+                    }
+                }
+                Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
+            }
+        }
+        Text(
+            "Anahtar bu telefonda Android Keystore ile şifrelenerek saklanır. API kullanımı seçtiğin sağlayıcının hesabına yazılır ve ücret doğurabilir. Cihazındaki kötü amaçlı yazılımlar veya root erişimi, uygulama çalışırken anahtarı ele geçirme riski taşıyabilir.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+            lineHeight = 16.sp
+        )
     }
 }
