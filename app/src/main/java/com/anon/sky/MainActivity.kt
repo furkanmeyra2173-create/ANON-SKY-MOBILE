@@ -125,6 +125,8 @@ private fun SkyDashboard() {
     var isThinking by remember { mutableStateOf(false) }
     var agentReply by remember { mutableStateOf<String?>(null) }
     var agentPlanSummary by remember { mutableStateOf<String?>(null) }
+    var pendingPlan by remember { mutableStateOf<com.anon.sky.agent.AgentPlan?>(null) }
+    var executionFeedback by remember { mutableStateOf<String?>(null) }
     val keyStore = remember(context) { ProviderKeyStore(context) }
     var selectedProvider by remember {
         mutableStateOf(AIProvider.fromName(context.getSharedPreferences("anon_sky_settings", 0).getString("selected_provider", null)))
@@ -149,6 +151,8 @@ private fun SkyDashboard() {
                     voiceStatus = "ANON SKY is analyzing your request..."
                     when (val result = agentBrain.analyze(text, language)) {
                         is AgentBrainResult.Success -> {
+                            pendingPlan = result.plan
+                            executionFeedback = null
                             agentReply = result.plan.reply
                             agentPlanSummary = if (result.plan.steps.isEmpty()) {
                                 "No device actions proposed."
@@ -166,11 +170,13 @@ private fun SkyDashboard() {
                         }
                         AgentBrainResult.NotConfigured -> {
                             agentReply = "No API Key is saved for the selected AI provider. Open Settings and add your Gemini, OpenAI or Grok key."
+                            pendingPlan = null
                             agentPlanSummary = null
                             voiceStatus = "API Key required · open AI provider settings"
                         }
                         is AgentBrainResult.Failure -> {
                             agentReply = result.message
+                            pendingPlan = null
                             agentPlanSummary = null
                             voiceStatus = "AI request failed"
                         }
@@ -283,6 +289,17 @@ private fun SkyDashboard() {
                         }
                     )
                     CoreStatusCard(aiConfigured = keyStore.hasKey(selectedProvider), providerName = selectedProvider.title)
+
+                    pendingPlan?.let { plan ->
+                        ActionApprovalCard(
+                            plan = plan,
+                            feedback = executionFeedback,
+                            accessibilityReady = accessibilityEnabled && AccessibilityRuntime.isConnected,
+                            onExecute = { step ->
+                                executionFeedback = AccessibilityRuntime.executeApprovedStep(step)
+                            }
+                        )
+                    }
                     Text(
                         "CİHAZ KONTROL MOTORLARI",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -419,6 +436,68 @@ private fun SkyDashboard() {
     }
 }
 
+
+
+@Composable
+private fun ActionApprovalCard(
+    plan: com.anon.sky.agent.AgentPlan,
+    feedback: String?,
+    accessibilityReady: Boolean,
+    onExecute: (com.anon.sky.agent.AgentStep) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF14243A))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("GÖREV ONAYI", color = Color(0xFF83BFFF), fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+            Text("AI tarafından önerilen adımlar. Her adım ayrı ayrı senin onayınla çalışır.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            plan.steps.forEachIndexed { index, step ->
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("${index + 1}. ${step.action} · ${step.description}",
+                        color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Text("Hedef: ${step.target.ifBlank { "Belirtilmedi" }} · Risk: ${step.risk}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                    Button(
+                        onClick = { onExecute(step) },
+                        enabled = accessibilityReady && step.action in setOf(
+                            com.anon.sky.agent.AgentAction.INSPECT_SCREEN,
+                            com.anon.sky.agent.AgentAction.TAP,
+                            com.anon.sky.agent.AgentAction.SCROLL
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            when (step.action) {
+                                com.anon.sky.agent.AgentAction.TAP -> "Bu dokunma adımını onayla"
+                                com.anon.sky.agent.AgentAction.SCROLL -> "Bu kaydırma adımını onayla"
+                                com.anon.sky.agent.AgentAction.INSPECT_SCREEN -> "Ekran analizini onayla"
+                                else -> "Bu işlem henüz desteklenmiyor"
+                            }
+                        )
+                    }
+                }
+                if (index != plan.steps.lastIndex) HorizontalDivider(color = Color(0xFF29415E))
+            }
+            feedback?.let {
+                Text(it, color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
+            }
+            if (!accessibilityReady) {
+                Text("İşlem için Android Erişilebilirlik iznini etkinleştirmen ve servisin bağlanması gerekir.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            }
+            Text("Metin yazma, uygulama açma ve hassas/geri alınamaz butonlar bu sürümde yürütülmez.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+        }
+    }
+}
 
 @Composable
 private fun VoiceAgentCard(
