@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessibilityNew
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Security
@@ -243,6 +244,12 @@ private fun SkyDashboard() {
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                     label = { Text("Ayarlar") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Outlined.Code, contentDescription = null) },
+                    label = { Text("Code") }
                 )
             }
         }
@@ -495,7 +502,7 @@ private fun SkyDashboard() {
                     title = "Görev geçmişi",
                     detail = if (taskHistory.isEmpty()) "Henüz görev kaydı yok." else taskHistory.joinToString("\n\n")
                 )
-                else -> ProviderSettingsScreen(
+                2 -> ProviderSettingsScreen(
                     selectedProvider = selectedProvider,
                     apiKeyInput = apiKeyInput,
                     status = providerStatus,
@@ -536,6 +543,10 @@ private fun SkyDashboard() {
                         keyStore.delete(selectedProvider)
                         providerStatus = "${selectedProvider.title} API Key silindi."
                     }
+                )
+                3 -> CodeModeScreen(
+                    brain = agentBrain,
+                    providerName = selectedProvider.title
                 )
             }
             Spacer(Modifier.height(8.dp))
