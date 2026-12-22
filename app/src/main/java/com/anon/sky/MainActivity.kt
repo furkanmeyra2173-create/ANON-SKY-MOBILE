@@ -108,7 +108,8 @@ private fun SkyDashboard() {
     }
     var selectedTab by remember { mutableStateOf(0) }
     var screenReport by remember { mutableStateOf<String?>(null) }
-    var voiceStatus by remember { mutableStateOf("Sesli komut için hazır") }
+    var voiceStatus by remember { mutableStateOf("Ready for voice commands") }
+    var detectedLanguage by remember { mutableStateOf<String?>(null) }
     var heardCommand by remember { mutableStateOf<String?>(null) }
     var partialCommand by remember { mutableStateOf<String?>(null) }
     var isListening by remember { mutableStateOf(false) }
@@ -117,11 +118,13 @@ private fun SkyDashboard() {
             context = context,
             onListeningChanged = { isListening = it },
             onPartialResult = { partialCommand = it },
-            onFinalResult = {
-                heardCommand = it
+            onFinalResult = { text, language ->
+                heardCommand = text
                 partialCommand = null
-                voiceStatus = "Ses tanındı · AI Core bağlantısı sonraki aşamada"
+                if (language != null) detectedLanguage = language
+                voiceStatus = "Speech recognized · AI Core connection is the next stage"
             },
+            onLanguageDetected = { detectedLanguage = it },
             onError = { voiceStatus = it; partialCommand = null }
         )
     }
@@ -213,6 +216,7 @@ private fun SkyDashboard() {
                     VoiceAgentCard(
                         isListening = isListening,
                         status = voiceStatus,
+                        language = detectedLanguage,
                         recognizedText = partialCommand ?: heardCommand,
                         onMicClick = {
                             if (isListening) voiceController.stopListening()
@@ -331,6 +335,7 @@ private fun SkyDashboard() {
 private fun VoiceAgentCard(
     isListening: Boolean,
     status: String,
+    language: String?,
     recognizedText: String?,
     onMicClick: () -> Unit
 ) {
@@ -344,7 +349,7 @@ private fun VoiceAgentCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("VOICE AGENT", color = Color(0xFF83BFFF), fontSize = 11.sp,
+            Text("MULTILINGUAL VOICE AGENT", color = Color(0xFF83BFFF), fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
             Surface(
                 shape = RoundedCornerShape(50),
@@ -353,20 +358,21 @@ private fun VoiceAgentCard(
                 Icon(Icons.Outlined.Hub, contentDescription = "Sesli ajan",
                     tint = Color(0xFF55B9FF), modifier = Modifier.padding(22.dp).size(42.dp))
             }
-            Text(if (isListening) "Seni dinliyorum..." else "Konuşarak görev ver",
+            Text(if (isListening) "Listening..." else "Give a voice command",
                 fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text("Detected language: ${language ?: "Automatic detection"}", color = Color(0xFF83BFFF), fontSize = 11.sp)
             recognizedText?.let {
                 Surface(modifier = Modifier.fillMaxWidth(), color = Color(0xFF0B1728),
                     shape = RoundedCornerShape(12.dp)) {
-                    Text("ALGILANAN SES\n$it", modifier = Modifier.padding(12.dp),
+                    Text("RECOGNIZED SPEECH\n$it", modifier = Modifier.padding(12.dp),
                         color = Color(0xFFD8E9FA), fontSize = 13.sp)
                 }
             }
             Button(onClick = onMicClick, modifier = Modifier.fillMaxWidth()) {
-                Text(if (isListening) "Dinlemeyi bitir" else "Mikrofona bas ve konuş")
+                Text(if (isListening) "Stop listening" else "Tap microphone and speak")
             }
-            Text("Bu aşama Türkçe konuşmayı metne dönüştürür. AI görev yürütme henüz bağlanmadı.",
+            Text("Speech capture supports automatic language detection where the device speech provider offers it. AI reasoning and task execution are not connected yet.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 16.sp)
         }
     }
