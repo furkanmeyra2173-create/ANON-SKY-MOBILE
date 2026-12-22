@@ -113,6 +113,7 @@ private fun SkyDashboard() {
     val scope = rememberCoroutineScope()
     val rootProbe = remember { RootCapabilityProbe() }
     var rootState by remember { mutableStateOf<RootState?>(null) }
+    var rootReport by remember { mutableStateOf<String?>(null) }
     var checkingRoot by remember { mutableStateOf(false) }
     var accessibilityEnabled by remember {
         mutableStateOf(AccessibilityCapability.isEnabled(context))
@@ -391,11 +392,43 @@ private fun SkyDashboard() {
                         onAction = {
                             scope.launch {
                                 checkingRoot = true
-                                rootState = rootProbe.check()
+                                val diagnostics = rootProbe.inspect()
+                                rootState = diagnostics.state
+                                rootReport = diagnostics.summary
                                 checkingRoot = false
                             }
                         }
                     )
+                    rootReport?.let { report ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF101C2E)),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "ROOT DIAGNOSTICS",
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    report,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp
+                                )
+                                Text(
+                                    "Yönetici adı yalnızca su sürüm çıktısından tahmin edilir; kesin tespit olmayabilir.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
                     CapabilityCard(
                         title = "Accessibility Engine",
                         description = "Android erişilebilirlik izniyle ekran etkileşimi altyapısı.",
