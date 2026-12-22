@@ -11,6 +11,7 @@
 - Saved HTML files can be opened in an external browser from Code Mode.
 - The AccessibilityService voice path now uses a bounded observe → plan one action → execute → inspect again loop, with a 12-turn limit and cancellation from ORBIT Stop.
 - Screen observations include visible accessibility labels and safe editable-field metadata; editable contents and password fields are not read.
+- For recognized language-specific coding requests (including HTML), the Coding Agent prepares the source artifact first; the visual task loop can then navigate a third-party editor/file manager and progressively enter the prepared filename or code into the focused non-sensitive field.
 - The task loop can open apps, inspect visible controls, tap matched controls, enter requested content into the focused non-sensitive field, scroll and wait.
 - Destructive/external/financial/security actions and credential fields remain blocked by local checks.
 - This is not pixel-level computer vision: graphics-only controls, custom canvases, inaccessible app surfaces, and some file-manager/editor dialogs may not expose usable accessibility nodes. It is not guaranteed to operate every third-party app.
