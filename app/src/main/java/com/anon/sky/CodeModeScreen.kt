@@ -50,6 +50,12 @@ import kotlinx.coroutines.withContext
 
 private data class WorkspaceFile(val name: String, val uri: Uri, val mimeType: String)
 
+private val TEXT_SOURCE_EXTENSIONS = setOf(
+    "kt", "kts", "java", "cpp", "c", "h", "hpp", "py", "js", "jsx",
+    "ts", "tsx", "html", "css", "scss", "json", "xml", "gradle", "md", "txt",
+    "yaml", "yml", "sh", "rs", "go", "cs", "php", "sql", "toml", "properties"
+)
+
 @Composable
 fun CodeModeScreen(
     brain: MultiProviderBrain,
@@ -96,10 +102,14 @@ fun CodeModeScreen(
                         val mimeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
                         while (cursor.moveToNext() && rows.size < 300) {
                             val mime = cursor.getString(mimeColumn).orEmpty()
-                            if (mime != DocumentsContract.Document.MIME_TYPE_DIR) {
+                            val fileName = cursor.getString(nameColumn).orEmpty()
+                            val extension = fileName.substringAfterLast('.', "").lowercase()
+                            val isTextSource = mime.startsWith("text/") ||
+                                extension in TEXT_SOURCE_EXTENSIONS
+                            if (mime != DocumentsContract.Document.MIME_TYPE_DIR && isTextSource) {
                                 val id = cursor.getString(idColumn)
                                 rows += WorkspaceFile(
-                                    cursor.getString(nameColumn).orEmpty(),
+                                    fileName,
                                     DocumentsContract.buildDocumentUriUsingTree(tree, id),
                                     mime
                                 )
@@ -184,14 +194,19 @@ fun CodeModeScreen(
                                 scope.launch {
                                     working = true
                                     try {
-                                        val source = withContext(Dispatchers.IO) {
-                                            resolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
+                                        val (source, truncated) = withContext(Dispatchers.IO) {
+                                            val stream = resolver.openInputStream(file.uri)
                                                 ?: throw IllegalStateException("Dosya okunamadı.")
+                                            stream.bufferedReader().use { reader ->
+                                                val buffer = CharArray(60_001)
+                                                val count = reader.read(buffer).coerceAtLeast(0)
+                                                String(buffer, 0, count) to (count > 60_000)
+                                            }
                                         }
                                         selectedFile = file
                                         selectedSource = source.take(60_000)
                                         generated = null
-                                        status = if (source.length > 60_000) "Dosyanın ilk 60.000 karakteri AI bağlamına alınacak." else "Dosya açıldı: ${file.name}"
+                                        status = if (truncated) "Dosyanın ilk 60.000 karakteri AI bağlamına alınacak." else "Dosya açıldı: ${file.name}"
                                     } catch (error: Exception) {
                                         status = "Dosya açılamadı: ${error.message ?: "okuma hatası"}"
                                     } finally {
