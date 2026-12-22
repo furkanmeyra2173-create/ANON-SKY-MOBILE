@@ -61,6 +61,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.anon.sky.voice.VoiceAgentController
+import com.anon.sky.voice.VoiceResponseEngine
+import com.anon.sky.agent.AgentBrainResult
+import com.anon.sky.agent.FirebaseGeminiBrain
 import com.anon.sky.control.RootCapabilityProbe
 import com.anon.sky.control.RootState
 import com.anon.sky.control.accessibility.AccessibilityCapability
@@ -113,6 +116,12 @@ private fun SkyDashboard() {
     var heardCommand by remember { mutableStateOf<String?>(null) }
     var partialCommand by remember { mutableStateOf<String?>(null) }
     var isListening by remember { mutableStateOf(false) }
+    var isThinking by remember { mutableStateOf(false) }
+    var agentReply by remember { mutableStateOf<String?>(null) }
+    var agentPlanSummary by remember { mutableStateOf<String?>(null) }
+    val agentBrain = remember(context) { FirebaseGeminiBrain(context) }
+    val voiceResponseEngine = remember(context) { VoiceResponseEngine(context) }
+    DisposableEffect(voiceResponseEngine) { onDispose { voiceResponseEngine.shutdown() } }
     val voiceController = remember(context) {
         VoiceAgentController(
             context = context,
@@ -122,7 +131,39 @@ private fun SkyDashboard() {
                 heardCommand = text
                 partialCommand = null
                 if (language != null) detectedLanguage = language
-                voiceStatus = "Speech recognized · AI Core connection is the next stage"
+                scope.launch {
+                    isThinking = true
+                    voiceStatus = "ANON SKY is analyzing your request..."
+                    when (val result = agentBrain.analyze(text, language)) {
+                        is AgentBrainResult.Success -> {
+                            agentReply = result.plan.reply
+                            agentPlanSummary = if (result.plan.steps.isEmpty()) {
+                                "No device actions proposed."
+                            } else {
+                                result.plan.steps.mapIndexed { index, step ->
+                                    "${index + 1}. ${step.action}: ${step.description} " +
+                                        "· ${step.risk} · confirmation required"
+                                }.joinToString("\\n")
+                            }
+                            voiceStatus = "AI reasoning completed · device actions are not executed"
+                            voiceResponseEngine.speak(
+                                result.plan.reply,
+                                result.plan.language.takeUnless { it == "und" } ?: language
+                            )
+                        }
+                        AgentBrainResult.NotConfigured -> {
+                            agentReply = "Firebase AI is not configured yet. Add the Firebase app configuration to connect the reasoning model."
+                            agentPlanSummary = null
+                            voiceStatus = "Firebase setup required · google-services.json is missing"
+                        }
+                        is AgentBrainResult.Failure -> {
+                            agentReply = result.message
+                            agentPlanSummary = null
+                            voiceStatus = "AI request failed"
+                        }
+                    }
+                    isThinking = false
+                }
             },
             onLanguageDetected = { detectedLanguage = it },
             onError = { voiceStatus = it; partialCommand = null }
@@ -215,9 +256,12 @@ private fun SkyDashboard() {
                 0 -> {
                     VoiceAgentCard(
                         isListening = isListening,
+                        isThinking = isThinking,
                         status = voiceStatus,
                         language = detectedLanguage,
                         recognizedText = partialCommand ?: heardCommand,
+                        aiReply = agentReply,
+                        planSummary = agentPlanSummary,
                         onMicClick = {
                             if (isListening) voiceController.stopListening()
                             else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
@@ -225,7 +269,7 @@ private fun SkyDashboard() {
                             else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     )
-                    CoreStatusCard()
+                    CoreStatusCard(aiConfigured = agentBrain.isConfigured)
                     Text(
                         "CİHAZ KONTROL MOTORLARI",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -334,9 +378,12 @@ private fun SkyDashboard() {
 @Composable
 private fun VoiceAgentCard(
     isListening: Boolean,
+    isThinking: Boolean,
     status: String,
     language: String?,
     recognizedText: String?,
+    aiReply: String?,
+    planSummary: String?,
     onMicClick: () -> Unit
 ) {
     Card(
@@ -358,8 +405,14 @@ private fun VoiceAgentCard(
                 Icon(Icons.Outlined.Hub, contentDescription = "Sesli ajan",
                     tint = Color(0xFF55B9FF), modifier = Modifier.padding(22.dp).size(42.dp))
             }
-            Text(if (isListening) "Listening..." else "Give a voice command",
-                fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text(
+                when {
+                    isListening -> "Listening..."
+                    isThinking -> "Thinking..."
+                    else -> "Give a voice command"
+                },
+                fontSize = 19.sp, fontWeight = FontWeight.Bold
+            )
             Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Text("Detected language: ${language ?: "Automatic detection"}", color = Color(0xFF83BFFF), fontSize = 11.sp)
             recognizedText?.let {
@@ -379,7 +432,7 @@ private fun VoiceAgentCard(
 }
 
 @Composable
-private fun CoreStatusCard() {
+private fun CoreStatusCard(aiConfigured: Boolean) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -396,9 +449,13 @@ private fun CoreStatusCard() {
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 2.sp
             )
-            Text("Temel sistem hazır", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Kontrol motorları kuruluyor. AI bağlantısı henüz yapılandırılmadı.",
+                if (aiConfigured) "Gemini AI Core connected" else "AI Core setup pending",
+                fontSize = 22.sp, fontWeight = FontWeight.Bold
+            )
+            Text(
+                if (aiConfigured) "Model-backed reasoning is available. Device actions remain confirmation-gated."
+                else "Gemini reasoning engine is integrated in code; Firebase project configuration is still required.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp
             )
@@ -407,7 +464,7 @@ private fun CoreStatusCard() {
                 shape = RoundedCornerShape(50)
             ) {
                 Text(
-                    "VOICE FOUNDATION  ·  v0.3.0",
+                    "GEMINI AI CORE  ·  v0.5.0",
                     color = Color(0xFF9DD4FF),
                     fontSize = 10.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
