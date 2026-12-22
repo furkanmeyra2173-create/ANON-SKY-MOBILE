@@ -2,13 +2,18 @@
 
 **ANON SKY — ORBIT CORE** is a native Android, voice-first AI control center.
 
-## Current milestone: Code Mode foundation (v0.12.0)
+## Current milestone: Live task loop + runnable HTML Code Mode (v0.13.0)
 
 - Adds a dedicated Code tab powered by the selected Gemini, OpenAI or Grok BYOK provider.
 - Users choose a project folder through Android's Storage Access Framework; access is scoped to that folder and persisted by Android.
 - Lists root-level files, reads a selected source file as optional AI context, and generates a complete source-file proposal.
-- Generated code is shown in a preview and saved as a new file; existing files are never overwritten by this first Code Mode milestone.
-- The current milestone does not compile, execute, or automatically test generated code. Subfolder navigation, diff-based edits, GitHub account linking and build-log repair remain future work.
+- Generated code is shown in a preview and saved as a new file; existing files are never overwritten.
+- Saved HTML files can be opened in an external browser from Code Mode.
+- The AccessibilityService voice path now uses a bounded observe → plan one action → execute → inspect again loop, with a 12-turn limit and cancellation from ORBIT Stop.
+- Screen observations include visible accessibility labels and safe editable-field metadata; editable contents and password fields are not read.
+- The task loop can open apps, inspect visible controls, tap matched controls, enter requested content into the focused non-sensitive field, scroll and wait.
+- Destructive/external/financial/security actions and credential fields remain blocked by local checks.
+- This is not pixel-level computer vision: graphics-only controls, custom canvases, inaccessible app surfaces, and some file-manager/editor dialogs may not expose usable accessibility nodes. It is not guaranteed to operate every third-party app.
 
 ## Existing platform: BYOK multi-provider AI core
 
@@ -18,7 +23,7 @@
 - Each provider has its own API key slot; users can save, test, replace or delete keys and switch providers at any time.
 - API keys are encrypted at rest using AES-GCM with an Android Keystore key.
 - Provider requests are sent directly from the device to the selected provider; no developer-owned AI key or backend is required.
-- Structured task proposals pass through local safety validation; no device actions are executed by the reasoning layer.
+- Structured task proposals pass through local safety validation. A clearly requested voice task can run ordinary reversible actions through the separate bounded AccessibilityService task loop.
 - Root capability probe and user-enabled AccessibilityService foundation.
 - GitHub Actions debug APK build.
 
@@ -45,7 +50,7 @@ API usage is billed or quota-limited by the provider under the user's own accoun
 
 - The reasoning engine produces a proposal; it does not execute device actions.
 - The accepted action vocabulary is allowlisted and bounded to six steps.
-- The app locally overrides model risk labels and marks every proposed device action as requiring a separate confirmation stage.
+- The app locally overrides model risk labels. Explicit task-scoped voice requests authorize ordinary reversible navigation and focused non-sensitive text entry; destructive or high-impact actions are not authorized.
 - Unknown action types are rejected.
 - The model must not plan bypasses of Android security, parental controls, authentication, payment safeguards, or access restrictions.
 - Root checks run only after the user taps the diagnostic action.
@@ -72,4 +77,4 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`
 5. Add post-action verification, cancellation, timeout, and recovery.
 6. Add task history and privacy controls.
 
-This is an active development build. It is not yet a fully autonomous phone controller.
+This is an active development build. The bounded live task loop is an early automation engine, not unrestricted control of every Android app. Generated native projects, full multi-file scaffolding, pixel-based vision, build/test execution on-device, diff-based editing, and automatic recovery remain future milestones.
