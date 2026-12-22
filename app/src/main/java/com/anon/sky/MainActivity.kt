@@ -430,7 +430,7 @@ private fun SkyDashboard() {
                         actionLabel = if (AccessibilityRuntime.isConnected) "ORBIT bağlantısı aktif" else if (accessibilityEnabled) "Bağlantıyı yeniden kontrol et" else "Erişilebilirlik ayarlarını aç",
                         actionEnabled = true,
                         onAction = {
-                            if (!accessibilityEnabled) {
+                            if (!accessibilityEnabled || !AccessibilityRuntime.isConnected) {
                                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                             } else {
                                 accessibilityEnabled = AccessibilityCapability.isEnabled(context)
