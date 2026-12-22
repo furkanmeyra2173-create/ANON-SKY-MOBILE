@@ -24,7 +24,7 @@ class RootCapabilityProbe {
                 .redirectErrorStream(true)
                 .start()
 
-            val completed = process.waitFor(2, TimeUnit.SECONDS)
+            val completed = process.waitFor(8, TimeUnit.SECONDS)
             if (!completed) {
                 process.destroyForcibly()
                 return@withContext RootState.TIMED_OUT
