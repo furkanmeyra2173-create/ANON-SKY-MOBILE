@@ -6,6 +6,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeBackend
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -40,13 +41,12 @@ class FirebaseGeminiBrain(context: Context) {
                     generationConfig = generationConfig {
                         responseMimeType = "application/json"
                         responseSchema = RESPONSE_SCHEMA
-                    }
+                    },
+                    systemInstruction = content { text(AgentSystemPrompt) }
                 )
 
                 val history = recentTurns.takeLast(MAX_HISTORY_TURNS).joinToString("\n")
                 val prompt = buildString {
-                    appendLine(AgentSystemPrompt)
-                    appendLine()
                     if (history.isNotBlank()) {
                         appendLine("RECENT CONVERSATION CONTEXT:")
                         appendLine(history)
