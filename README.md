@@ -2,46 +2,46 @@
 
 **ANON SKY — ORBIT CORE** is a native Android, voice-first AI control center.
 
-## Current milestone: Gemini AI Core v0.5.0
+## Current milestone: BYOK multi-provider AI core
 
 - Native Kotlin + Jetpack Compose control-center UI.
-- Multilingual speech capture using the Android speech recognition provider.
-- Multilingual text-to-speech with a queued response while TTS initializes.
-- Firebase AI Logic integration using the Gemini Developer API.
-- Gemini 4 Hydrogen structured reasoning output: spoken reply, intent, and a bounded task proposal.
-- Local policy validation: only a fixed action vocabulary is accepted; every proposed device action is marked as requiring confirmation.
-- Bounded in-memory conversation context (recent turns only).
+- Multilingual speech capture and text-to-speech using Android speech services.
+- Three user-selectable AI providers: Gemini, OpenAI and Grok.
+- Each provider has its own API key slot; users can save, test, replace or delete keys and switch providers at any time.
+- API keys are encrypted at rest using AES-GCM with an Android Keystore key.
+- Provider requests are sent directly from the device to the selected provider; no developer-owned AI key or backend is required.
+- Structured task proposals pass through local safety validation; no device actions are executed by the reasoning layer.
 - Root capability probe and user-enabled AccessibilityService foundation.
 - GitHub Actions debug APK build.
 
-## AI provider setup
+## Configure an AI provider
 
-The AI code is integrated, but a Firebase project is required before live Gemini requests can run.
+Open **Settings → AI Provider Settings**, select Gemini, OpenAI or Grok, enter that provider's API key, save it, and run the connection test. The active provider is used for subsequent voice requests. Each provider key is stored separately on the device.
 
-1. Create or select a Firebase project.
-2. Register an Android app with package name `com.anon.sky`.
-3. In Firebase Console, open **AI Services → AI Logic → Get started**.
-4. Select **Gemini Developer API**. The current default model is `gemini-4-hydrogen`.
-5. Download the Android `google-services.json` configuration file.
-6. Place it at `app/google-services.json` for local builds. Do not commit private project configuration or debug tokens to a public repository.
-7. For GitHub Actions, add a repository Actions secret named `GOOGLE_SERVICES_JSON_BASE64` containing the Base64-encoded contents of that file. The workflow restores it only during the build.
+Provider credentials and usage are managed by the user:
+- Gemini: https://aistudio.google.com/api-keys
+- OpenAI: https://platform.openai.com/api-keys
+- Grok: https://console.x.ai/
 
-Firebase AI Logic uses Google's managed proxy; no Gemini API key is embedded in the APK. The Gemini Developer API has a no-cost starting tier, but quotas, model availability, and terms can change.
+API usage is billed or quota-limited by the provider under the user's own account. A ChatGPT subscription does not include OpenAI API usage credits. Users should set provider-side spending limits where available and monitor usage.
 
-### App Check
+## Key security
 
-Firebase AI Logic requires App Check. Debug builds use the App Check debug provider. On first launch, retrieve the generated debug token from Android logs and register it in Firebase Console under **Security → App Check → Apps → Manage debug tokens**. Never publish that token. Release builds use Play Integrity; production distribution requires the Android app to be correctly registered and Play Integrity to be configured.
+- Keys are not hard-coded into the APK, source code, GitHub repository, or a shared backend.
+- Keys are encrypted at rest with Android Keystore AES-GCM.
+- The app must decrypt a key in memory to make an API request. A compromised or rooted device, malicious accessibility service, runtime instrumentation, or modified app can potentially expose a key. BYOK reduces developer costs but cannot make a client-side secret perfectly unextractable.
+- Users can delete or rotate a key at any time.
+- Never ask users to send their API keys to support or paste them into public issue trackers.
 
 ## Security and execution boundaries
 
 - The reasoning engine produces a proposal; it does not execute device actions.
 - The accepted action vocabulary is allowlisted and bounded to six steps.
-- The app locally overrides model risk labels and marks every proposed action as requiring a separate confirmation stage.
+- The app locally overrides model risk labels and marks every proposed device action as requiring a separate confirmation stage.
 - Unknown action types are rejected.
 - The model must not plan bypasses of Android security, parental controls, authentication, payment safeguards, or access restrictions.
 - Root checks run only after the user taps the diagnostic action.
 - Accessibility access must be enabled manually by the device owner in Android Settings.
-- API secrets and App Check debug tokens must never be embedded in the APK or committed to the repository.
 
 ## Build
 
@@ -53,19 +53,15 @@ To build locally with JDK 17 and Gradle 8.13:
 gradle --no-daemon :app:assembleDebug
 ```
 
-Output:
-
-```text
-app/build/outputs/apk/debug/app-debug.apk
-```
+Output: `app/build/outputs/apk/debug/app-debug.apk`
 
 ## Next milestones
 
-1. Confirm Firebase configuration and live model requests.
-2. Add a confirmation screen and a typed action-execution interface.
-3. Implement scoped Android actions through AccessibilityService and Root adapters.
-4. Add post-action verification, cancellation, timeout, and recovery.
-5. Add task history and privacy controls.
-6. Harden App Check, permissions, model configuration, and release builds.
+1. Build and verify all three provider integrations against real API accounts.
+2. Add model selection and provider-specific model discovery.
+3. Add a confirmation screen and a typed action-execution interface.
+4. Implement scoped Android actions through AccessibilityService and Root adapters.
+5. Add post-action verification, cancellation, timeout, and recovery.
+6. Add task history and privacy controls.
 
 This is an active development build. It is not yet a fully autonomous phone controller.
