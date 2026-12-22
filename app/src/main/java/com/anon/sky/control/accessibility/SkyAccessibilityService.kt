@@ -3,16 +3,102 @@ package com.anon.sky.control.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.anon.sky.agent.AgentAction
 import com.anon.sky.agent.AgentStep
+import com.anon.sky.agent.AgentBrainResult
+import com.anon.sky.agent.AIProvider
+import com.anon.sky.agent.MultiProviderBrain
+import com.anon.sky.agent.ProviderKeyStore
+import com.anon.sky.voice.VoiceAgentController
+import com.anon.sky.voice.VoiceResponseEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /** Inspects visible UI only after an explicit in-app request. */
 class SkyAccessibilityService : AccessibilityService() {
+    private val agentScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var orbitController: OrbitFloatingController? = null
+    private var voiceController: VoiceAgentController? = null
+    private var voiceResponseEngine: VoiceResponseEngine? = null
+    private var microphoneArmed = false
+    private val agentBrain by lazy {
+        val keyStore = ProviderKeyStore(this)
+        MultiProviderBrain(keyStore) {
+            AIProvider.fromName(
+                getSharedPreferences("anon_sky_settings", MODE_PRIVATE)
+                    .getString("selected_provider", null)
+            )
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         AccessibilityRuntime.attach(this)
+        voiceResponseEngine = VoiceResponseEngine(this)
+        voiceController = VoiceAgentController(
+            context = this,
+            onListeningChanged = { },
+            onPartialResult = { },
+            onFinalResult = { transcript, language ->
+                agentScope.launch {
+                    when (val result = agentBrain.analyze(transcript, language)) {
+                        is AgentBrainResult.Success -> {
+                            val plan = result.plan
+                            val openOnly = plan.steps.singleOrNull()?.takeIf {
+                                it.action == AgentAction.OPEN_APP && !it.requiresConfirmation
+                            }
+                            if (openOnly != null) {
+                                val execution = executeApprovedStep(openOnly)
+                                voiceResponseEngine?.speak(
+                                    if (execution.contains("komutu gönderildi", ignoreCase = true))
+                                        plan.reply.ifBlank { "Uygulama açılıyor." }
+                                    else execution,
+                                    plan.language
+                                )
+                            } else {
+                                val message = if (plan.steps.isEmpty()) plan.reply
+                                    else plan.reply + " Bu işlem için ANON SKY ana ekranındaki güvenlik onayı gerekiyor."
+                                voiceResponseEngine?.speak(message, plan.language)
+                            }
+                        }
+                        AgentBrainResult.NotConfigured ->
+                            voiceResponseEngine?.speak("Seçili AI sağlayıcısının API anahtarı kayıtlı değil. ANON SKY ayarlarından anahtarını ekle.", language)
+                        is AgentBrainResult.Failure ->
+                            voiceResponseEngine?.speak(result.message, language)
+                    }
+                }
+            },
+            onLanguageDetected = { },
+            onError = { message -> voiceResponseEngine?.speak(message, null) }
+        )
+        orbitController = OrbitFloatingController(
+            context = this,
+            onMicToggle = {
+                microphoneArmed = !microphoneArmed
+                orbitController?.setMicEnabled(microphoneArmed)
+                if (!microphoneArmed) voiceController?.stopListening()
+            },
+            onStop = {
+                voiceController?.stopListening()
+                voiceResponseEngine?.stop()
+            },
+            onRun = {
+                if (!microphoneArmed) {
+                    voiceResponseEngine?.speak("Önce mikrofonu aç.", null)
+                } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    voiceResponseEngine?.speak("Mikrofon izni için ANON SKY uygulamasını açıp izin vermelisin.", null)
+                } else {
+                    voiceController?.startListening()
+                }
+            }
+        ).also { it.show() }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -22,6 +108,13 @@ class SkyAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        orbitController?.destroy()
+        orbitController = null
+        voiceController?.destroy()
+        voiceController = null
+        voiceResponseEngine?.shutdown()
+        voiceResponseEngine = null
+        agentScope.cancel()
         AccessibilityRuntime.detach(this)
         super.onDestroy()
     }
