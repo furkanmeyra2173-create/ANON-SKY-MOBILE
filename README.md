@@ -2,12 +2,12 @@
 
 **ANON SKY — ORBIT CORE** is a native Android AI-control project targeting a user-authorized, task-oriented assistant.
 
-## Current milestone: Foundation v0.1.0
+## Current milestone: Voice Agent Foundation v0.3.0
 
 - Native Kotlin + Jetpack Compose application shell.
 - Obsidian Blue control-center UI.
 - On-demand root capability probe (`su -c id` only).
-- User-enabled AccessibilityService foundation.
+- User-enabled AccessibilityService foundation.\n- Turkish speech-to-text capture through Android SpeechRecognizer (runtime microphone permission).\n- Voice-first control panel that displays recognized speech and clearly indicates that AI task execution is not yet connected.
 - GitHub Actions debug APK build.
 
 ## Security model
@@ -42,7 +42,7 @@ app/build/outputs/apk/debug/app-debug.apk
 3. Screen understanding and OCR.
 4. Task planner and guarded action executor.
 5. Verification, recovery, and task history.
-6. Model routing, voice, and local fallback.
+6. Model routing, conversational reasoning, voice response, and local fallback.
 7. Performance, privacy, and release hardening.
 
 This repository is under active development. The current build is a foundation, not a fully autonomous phone controller.
