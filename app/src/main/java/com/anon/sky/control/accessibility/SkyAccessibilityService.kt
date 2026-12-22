@@ -185,8 +185,8 @@ class SkyAccessibilityService : AccessibilityService() {
                             "Bekleme tamamlandı."
                         }
                         AgentAction.OPEN_APP, AgentAction.INSPECT_SCREEN, AgentAction.TAP,
-                        AgentAction.TYPE_TEXT -> typeTextProgressively(step.value)
                         AgentAction.SCROLL -> executeApprovedStep(step)
+                        AgentAction.TYPE_TEXT -> typeTextProgressively(step.value)
                         AgentAction.NONE -> "İşlem yok."
                     }
                     actionHistory += (turn + 1).toString() + ". " + step.action + ": " + step.description + " -> " + resultText
