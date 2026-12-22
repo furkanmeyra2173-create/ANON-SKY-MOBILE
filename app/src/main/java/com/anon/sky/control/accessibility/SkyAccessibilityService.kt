@@ -322,20 +322,28 @@ class SkyAccessibilityService : AccessibilityService() {
     private fun collectVisibleNodes(node: AccessibilityNodeInfo, output: MutableList<String>, visited: IntArray) {
         if (visited[0] >= MAX_NODES || output.size >= MAX_RESULTS) return
         visited[0]++
-        // Password and editable fields are excluded from this first milestone.
-        if (node.isVisibleToUser && !node.isPassword && !node.isEditable) {
-            val label = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                ?: node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        if (node.isVisibleToUser && !node.isPassword) {
+            val kind = node.className?.toString()?.substringAfterLast('.') ?: "View"
+            // Editable field contents are never read. Only safe UI metadata is exposed.
+            val label = if (node.isEditable) {
+                node.hintText?.toString()?.takeIf { it.isNotBlank() }
+                    ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                    ?: node.viewIdResourceName?.substringAfterLast('/')
+                    ?: "düzenlenebilir alan (içerik okunmadı)"
+            } else {
+                node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            }
             if (label != null) {
-                val kind = node.className?.toString()?.substringAfterLast('.') ?: "View"
                 val flags = buildList {
                     if (node.isClickable) add("tıklanabilir")
                     if (node.isScrollable) add("kaydırılabilir")
+                    if (node.isEditable) add("düzenlenebilir; içerik gizli")
                     if (node.isCheckable) add("seçilebilir")
                     if (node.isChecked) add("seçili")
                 }.joinToString(", ")
-                output += "• [$kind] ${label.take(MAX_LABEL_LENGTH)}" +
-                    if (flags.isNotEmpty()) " — $flags" else ""
+                output += "• [" + kind + "] " + label.take(MAX_LABEL_LENGTH) +
+                    if (flags.isNotEmpty()) " — " + flags else ""
             }
         }
         for (index in 0 until node.childCount) {
