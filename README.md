@@ -2,7 +2,15 @@
 
 **ANON SKY — ORBIT CORE** is a native Android, voice-first AI control center.
 
-## Current milestone: BYOK multi-provider AI core
+## Current milestone: Code Mode foundation (v0.12.0)
+
+- Adds a dedicated Code tab powered by the selected Gemini, OpenAI or Grok BYOK provider.
+- Users choose a project folder through Android's Storage Access Framework; access is scoped to that folder and persisted by Android.
+- Lists root-level files, reads a selected source file as optional AI context, and generates a complete source-file proposal.
+- Generated code is shown in a preview and saved as a new file; existing files are never overwritten by this first Code Mode milestone.
+- The current milestone does not compile, execute, or automatically test generated code. Subfolder navigation, diff-based edits, GitHub account linking and build-log repair remain future work.
+
+## Existing platform: BYOK multi-provider AI core
 
 - Native Kotlin + Jetpack Compose control-center UI.
 - Multilingual speech capture and text-to-speech using Android speech services.
