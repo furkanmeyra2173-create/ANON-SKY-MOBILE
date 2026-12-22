@@ -23,7 +23,7 @@ class VoiceResponseEngine(
 
     fun speak(text: String, languageTag: String?) {
         if (!initialized || text.isBlank()) return
-        val locale = languageTag?.let(Locale::forLanguageTag) ?: Locale.getDefault()
+        val locale = if (languageTag.isNullOrBlank()) Locale.getDefault() else Locale.forLanguageTag(languageTag)
         val languageResult = tts.setLanguage(locale)
         if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
             languageResult == TextToSpeech.LANG_NOT_SUPPORTED
