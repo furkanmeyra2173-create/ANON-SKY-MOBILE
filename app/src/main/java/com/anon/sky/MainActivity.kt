@@ -41,9 +41,8 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextField
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -166,9 +165,9 @@ private fun SkyDashboard() {
                             )
                         }
                         AgentBrainResult.NotConfigured -> {
-                            agentReply = "Firebase AI is not configured yet. Add the Firebase app configuration to connect the reasoning model."
+                            agentReply = "No API Key is saved for the selected AI provider. Open Settings and add your Gemini, OpenAI or Grok key."
                             agentPlanSummary = null
-                            voiceStatus = "Firebase setup required · google-services.json is missing"
+                            voiceStatus = "API Key required · open AI provider settings"
                         }
                         is AgentBrainResult.Failure -> {
                             agentReply = result.message
