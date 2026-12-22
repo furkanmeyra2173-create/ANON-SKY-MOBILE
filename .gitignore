@@ -1,0 +1,16 @@
+# Android / Gradle
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+
+# Firebase project configuration and local secrets
+app/google-services.json
+google-services.json
+*.keystore
+*.jks
+
+# IDE
+.idea/
+.DS_Store
