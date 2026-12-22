@@ -362,7 +362,7 @@ private fun SkyDashboard() {
                 }
                 1 -> EmptyState(
                     title = "Görev geçmişi",
-                    detail = "Görev planlama ve doğrulama motoru sonraki geliştirme aşamasında eklenecek."
+                    detail = "Gemini görev planları sesli komutlardan üretiliyor. Güvenli onay ekranı, eylem yürütme ve doğrulama motoru sonraki aşamada eklenecek."
                 )
                 else -> EmptyState(
                     title = "Sistem ayarları",
@@ -463,11 +463,11 @@ private fun CoreStatusCard(aiConfigured: Boolean) {
                 letterSpacing = 2.sp
             )
             Text(
-                if (aiConfigured) "Gemini AI Core connected" else "AI Core setup pending",
+                if (aiConfigured) "Firebase project detected" else "AI Core setup pending",
                 fontSize = 22.sp, fontWeight = FontWeight.Bold
             )
             Text(
-                if (aiConfigured) "Model-backed reasoning is available. Device actions remain confirmation-gated."
+                if (aiConfigured) "Firebase app configuration found. App Check and live model access still require verification."
                 else "Gemini reasoning engine is integrated in code; Firebase project configuration is still required.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp
