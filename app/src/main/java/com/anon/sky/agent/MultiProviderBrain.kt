@@ -60,8 +60,8 @@ class MultiProviderBrain(
             .put("contents", JSONArray().put(JSONObject().put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_MODEL:generateContent?key=$key")
-        val response = post(url, body, null)
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_MODEL:generateContent")
+        val response = post(url, body, null, key)
         return response.getJSONArray("candidates").getJSONObject(0)
             .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
     }
@@ -86,7 +86,7 @@ class MultiProviderBrain(
             .getJSONObject("message").getString("content")
     }
 
-    private fun post(url: URL, body: JSONObject, authorization: String?): JSONObject {
+    private fun post(url: URL, body: JSONObject, authorization: String?, googleApiKey: String? = null): JSONObject {
         val connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15000
@@ -95,6 +95,7 @@ class MultiProviderBrain(
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
             authorization?.let { setRequestProperty("Authorization", it) }
+            googleApiKey?.let { setRequestProperty("x-goog-api-key", it) }
         }
         try {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
