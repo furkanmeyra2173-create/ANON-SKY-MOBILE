@@ -520,10 +520,16 @@ private fun SkyDashboard() {
                     onTest = {
                         scope.launch {
                             testingProvider = true
-                            providerStatus = "Bağlantı test ediliyor..."
-                            providerStatus = runCatching { agentBrain.testConnection(selectedProvider) }
-                                .getOrElse { it.message ?: "Bağlantı başarısız." }
-                            testingProvider = false
+                            providerStatus = "${selectedProvider.title} bağlantısı test ediliyor..."
+                            try {
+                                providerStatus = agentBrain.testConnection(selectedProvider)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                providerStatus = error.message ?: "Bağlantı testi tamamlanamadı."
+                            } finally {
+                                testingProvider = false
+                            }
                         }
                     },
                     onDelete = {
