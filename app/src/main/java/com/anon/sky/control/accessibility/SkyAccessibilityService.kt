@@ -285,7 +285,7 @@ class SkyAccessibilityService : AccessibilityService() {
         val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return "Önce hedef metin alanına kendin dokunup odakla."
         if (!field.isVisibleToUser || !field.isEditable || field.isPassword) return "Odaklanan alan güvenli metin girişi için uygun değil."
         val fieldLabel = listOf(field.text?.toString().orEmpty(), field.contentDescription?.toString().orEmpty(), field.hintText?.toString().orEmpty(), field.viewIdResourceName.orEmpty()).joinToString(" ").lowercase()
-        val sensitive = listOf("password", "passcode", "pin", "otp", "verification code", "credit card", "card number", "cvv", "iban", "bank", "şifre", "parola", "doğrulama kodu", "kart numarası")
+        val sensitive = listOf("password", "passcode", "pin", "otp", "verification code", "credit card", "card number", "cvv", "iban", "bank", "şifre", "parola", "doğrulama kodu", "kart numarası", "passwort", "sicherheitscode", "kartennummer", "tan")
         if (sensitive.any { fieldLabel.contains(it) }) return "Hassas bilgi alanlarına metin girilmez."
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         val changed = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
@@ -302,7 +302,9 @@ class SkyAccessibilityService : AccessibilityService() {
             "satın al", "öde", "havale", "onayla", "sipariş", "löschen", "entfernen",
             "senden", "verschicken", "kaufen", "bezahlen", "überweisen", "bestätigen",
             "bestellen", "anmelden", "abmelden", "passwort", "supprimer", "envoyer",
-            "acheter", "payer", "confirmer", "commande"
+            "acheter", "payer", "confirmer", "commande", "yes", "ja", "okay", "ok",
+            "continue", "weiter", "fortfahren", "ersetzen", "überschreiben", "replace",
+            "overwrite", "sicherheitscode", "kartennummer", "tan", "pin"
         )
         if (blocked.any { query.contains(it, ignoreCase = true) }) {
             return "Bu hedef hassas veya geri alınamaz bir işlem olabilir. Güvenlik nedeniyle dokunulmadı."
