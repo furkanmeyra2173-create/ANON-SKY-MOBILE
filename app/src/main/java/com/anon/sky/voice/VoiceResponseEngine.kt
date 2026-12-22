@@ -5,8 +5,7 @@ import android.speech.tts.TextToSpeech
 import java.util.Locale
 
 /**
- * Text-to-speech output for agent responses.
- * Pass the BCP-47 language detected from the user's current utterance.
+ * Multilingual speech output. The latest response is queued if TTS is still initializing.
  */
 class VoiceResponseEngine(
     context: Context,
@@ -15,16 +14,32 @@ class VoiceResponseEngine(
 
     private val tts = TextToSpeech(context.applicationContext, this)
     private var initialized = false
+    private var pendingSpeech: Pair<String, String?>? = null
 
     override fun onInit(status: Int) {
         initialized = status == TextToSpeech.SUCCESS
         onReady(initialized)
+        if (initialized) {
+            pendingSpeech?.let { (text, languageTag) -> speakNow(text, languageTag) }
+            pendingSpeech = null
+        }
     }
 
     fun speak(text: String, languageTag: String?) {
-        if (!initialized || text.isBlank()) return
-        val locale = if (languageTag.isNullOrBlank()) Locale.getDefault() else Locale.forLanguageTag(languageTag)
-        val languageResult = tts.setLanguage(locale)
+        if (text.isBlank()) return
+        if (!initialized) {
+            pendingSpeech = text to languageTag
+            return
+        }
+        speakNow(text, languageTag)
+    }
+
+    private fun speakNow(text: String, languageTag: String?) {
+        val requestedLocale = languageTag
+            ?.takeIf { it.isNotBlank() && it != "und" }
+            ?.let(Locale::forLanguageTag)
+            ?: Locale.getDefault()
+        val languageResult = tts.setLanguage(requestedLocale)
         if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
             languageResult == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
@@ -34,10 +49,12 @@ class VoiceResponseEngine(
     }
 
     fun stop() {
+        pendingSpeech = null
         tts.stop()
     }
 
     fun shutdown() {
+        pendingSpeech = null
         tts.stop()
         tts.shutdown()
     }
