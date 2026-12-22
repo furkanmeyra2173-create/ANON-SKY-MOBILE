@@ -142,7 +142,8 @@ class SkyAccessibilityService : AccessibilityService() {
                             "Bekleme tamamlandı."
                         }
                         AgentAction.OPEN_APP, AgentAction.INSPECT_SCREEN, AgentAction.TAP,
-                        AgentAction.TYPE_TEXT, AgentAction.SCROLL -> executeApprovedStep(step)
+                        AgentAction.TYPE_TEXT -> typeTextProgressively(step.value)
+                        AgentAction.SCROLL -> executeApprovedStep(step)
                         AgentAction.NONE -> "İşlem yok."
                     }
                     actionHistory += (turn + 1).toString() + ". " + step.action + ": " + step.description + " -> " + resultText
@@ -212,6 +213,26 @@ class SkyAccessibilityService : AccessibilityService() {
             startActivity(launchIntent)
             "'${selected.first}' uygulamasını açma komutu gönderildi. Açıldığını doğrulamak için ekranı kontrol et."
         } catch (_: Exception) { "'${selected.first}' uygulaması açılamadı." }
+    }
+
+    /**
+     * Fills a focused, non-sensitive editor in visible chunks so the user can
+     * watch long source text appear instead of receiving one opaque bulk update.
+     */
+    private suspend fun typeTextProgressively(value: String): String {
+        val text = value.take(MAX_INPUT_LENGTH)
+        if (text.isBlank()) return "Yazılacak metin boş."
+        var lastResult = ""
+        val chunkSize = 96
+        var end = minOf(chunkSize, text.length)
+        while (end <= text.length) {
+            lastResult = setTextInFocusedField(text.substring(0, end))
+            if (!lastResult.contains("komutu gönderildi", ignoreCase = true)) return lastResult
+            if (end == text.length) break
+            delay(22L)
+            end = minOf(end + chunkSize, text.length)
+        }
+        return "Kod/metin ekranda kademeli olarak yazıldı. Sonuç: " + lastResult
     }
 
     private fun setTextInFocusedField(value: String): String {
