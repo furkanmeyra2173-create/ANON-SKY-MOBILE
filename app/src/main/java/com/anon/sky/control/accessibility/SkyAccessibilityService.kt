@@ -235,7 +235,10 @@ class SkyAccessibilityService : AccessibilityService() {
             "send", "submit", "delete", "remove", "purchase", "buy", "pay",
             "transfer", "confirm", "place order", "checkout", "login", "log in",
             "sign in", "sign out", "password", "şifre", "sil", "gönder",
-            "satın al", "öde", "havale", "onayla", "sipariş"
+            "satın al", "öde", "havale", "onayla", "sipariş", "löschen", "entfernen",
+            "senden", "verschicken", "kaufen", "bezahlen", "überweisen", "bestätigen",
+            "bestellen", "anmelden", "abmelden", "passwort", "supprimer", "envoyer",
+            "acheter", "payer", "confirmer", "commande"
         )
         if (blocked.any { query.contains(it, ignoreCase = true) }) {
             return "Bu hedef hassas veya geri alınamaz bir işlem olabilir. Güvenlik nedeniyle dokunulmadı."
