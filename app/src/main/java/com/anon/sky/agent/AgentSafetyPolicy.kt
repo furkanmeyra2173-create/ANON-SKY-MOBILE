@@ -6,7 +6,7 @@ package com.anon.sky.agent
  */
 object AgentSafetyPolicy {
     private const val MAX_STEPS = 6
-    private const val MAX_TEXT_LENGTH = 240
+    private const val MAX_TEXT_LENGTH = 12_000
 
     fun validate(plan: AgentPlan): AgentPlan {
         val safeSteps = plan.steps
