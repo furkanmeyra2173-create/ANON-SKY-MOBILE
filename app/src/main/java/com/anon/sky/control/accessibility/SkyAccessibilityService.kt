@@ -192,8 +192,8 @@ class SkyAccessibilityService : AccessibilityService() {
                     actionHistory += (turn + 1).toString() + ". " + step.action + ": " + step.description + " -> " + resultText
                     val failed = listOf(
                         "bulunamadı", "açılamadı", "tıklanamadı", "yazmayı kabul etmedi",
-                        "uygun değil", "güvenlik nedeniyle", "aktif ekran bulunamadı",
-                        "erişilebilirlik servisine bağlı değil"
+                        "uygun değil", "güvenlik nedeniyle", "dokunulmadı", "engellendi",
+                        "aktif ekran bulunamadı", "erişilebilirlik servisine bağlı değil"
                     ).any { resultText.contains(it, ignoreCase = true) }
                     if (failed) {
                         voiceResponseEngine?.speak("İşlem burada durduruldu: " + resultText, plan.language)
