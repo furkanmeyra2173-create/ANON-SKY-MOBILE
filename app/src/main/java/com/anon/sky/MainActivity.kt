@@ -130,9 +130,15 @@ private fun SkyDashboard() {
     var pendingPlan by remember { mutableStateOf<com.anon.sky.agent.AgentPlan?>(null) }
     var executionFeedback by remember { mutableStateOf<String?>(null) }
     var stepResults by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
-    var taskHistory by remember { mutableStateOf<List<String>>(emptyList()) }
+    val historyStore = remember(context) { TaskHistoryStore(context) }
+    var taskHistory by remember(context) { mutableStateOf(historyStore.readAll()) }
     var taskExecutionJob by remember { mutableStateOf<Job?>(null) }
+    var taskRunId by remember { mutableStateOf(0) }
     var isTaskRunning by remember { mutableStateOf(false) }
+    val recordTaskHistory: (String) -> Unit = { entry ->
+        taskHistory = (taskHistory + entry).takeLast(100)
+        historyStore.append(entry)
+    }
     val keyStore = remember(context) { ProviderKeyStore(context) }
     var selectedProvider by remember {
         mutableStateOf(AIProvider.fromName(context.getSharedPreferences("anon_sky_settings", 0).getString("selected_provider", null)))
@@ -161,6 +167,7 @@ private fun SkyDashboard() {
                             executionFeedback = null
                             stepResults = emptyMap()
                             taskHistory = listOf("Görev planı oluşturuldu: " + result.plan.intent)
+                            historyStore.replace(taskHistory)
                             agentReply = result.plan.reply
                             agentPlanSummary = if (result.plan.steps.isEmpty()) {
                                 "No device actions proposed."
@@ -306,43 +313,58 @@ private fun SkyDashboard() {
                             isTaskRunning = isTaskRunning,
                             accessibilityReady = accessibilityEnabled && AccessibilityRuntime.isConnected,
                             onExecute = { index, step ->
-                                if (!isTaskRunning) taskExecutionJob = scope.launch {
+                                if (!isTaskRunning) {
                                     isTaskRunning = true
-                                    try {
-                                    val result = if (step.action == com.anon.sky.agent.AgentAction.WAIT) {
-                                        val waitMs = (step.value.toLongOrNull() ?: 1000L).coerceIn(250L, 5000L)
-                                        delay(waitMs)
-                                        "Bekleme tamamlandı (" + waitMs + " ms)."
-                                    } else {
-                                        AccessibilityRuntime.executeApprovedStep(step)
-                                    }
-                                    executionFeedback = result
-                                    stepResults = stepResults + (index to result)
-                                    taskHistory = taskHistory + ("Adım " + (index + 1) + ": " + step.action + " — " + result)
-                                    if (step.action != com.anon.sky.agent.AgentAction.INSPECT_SCREEN &&
-                                        result.contains("komutu gönderildi", ignoreCase = true)) {
-                                        delay(900)
-                                        val verification = AccessibilityRuntime.inspectActiveWindow()
-                                            ?: "Ekran doğrulaması alınamadı; servis bağlı değil."
-                                        val combined = result + "\nEkran kontrolü:\n" + verification
-                                        executionFeedback = combined
-                                        stepResults = stepResults + (index to combined)
-                                        taskHistory = taskHistory + ("Doğrulama " + (index + 1) + ": " + verification)
-                                    }
-                                    } finally {
-                                        isTaskRunning = false
-                                        taskExecutionJob = null
+                                    val thisRunId = taskRunId + 1
+                                    taskRunId = thisRunId
+                                    taskExecutionJob = scope.launch {
+                                        try {
+                                            val result = if (step.action == com.anon.sky.agent.AgentAction.WAIT) {
+                                                val waitMs = (step.value.toLongOrNull() ?: 1000L).coerceIn(250L, 5000L)
+                                                delay(waitMs)
+                                                "Bekleme tamamlandı (" + waitMs + " ms)."
+                                            } else {
+                                                AccessibilityRuntime.executeApprovedStep(step)
+                                            }
+                                            executionFeedback = result
+                                            stepResults = stepResults + (index to result)
+                                            recordTaskHistory("Adım " + (index + 1) + ": " + step.action + " — " + result)
+                                            if (step.action != com.anon.sky.agent.AgentAction.INSPECT_SCREEN &&
+                                                result.contains("komutu gönderildi", ignoreCase = true)) {
+                                                delay(900)
+                                                val verification = AccessibilityRuntime.inspectActiveWindow()
+                                                    ?: "Ekran doğrulaması alınamadı; servis bağlı değil."
+                                                val combined = result + "\nEkran kontrolü:\n" + verification
+                                                executionFeedback = combined
+                                                stepResults = stepResults + (index to combined)
+                                                recordTaskHistory("Doğrulama " + (index + 1) + ": " + verification)
+                                            }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            recordTaskHistory("Adım " + (index + 1) + " iptal edildi.")
+                                            throw cancelled
+                                        } catch (error: Exception) {
+                                            val message = error.message ?: "Beklenmeyen görev hatası."
+                                            executionFeedback = message
+                                            stepResults = stepResults + (index to message)
+                                            recordTaskHistory("Adım " + (index + 1) + " hata: " + message)
+                                        } finally {
+                                            if (taskRunId == thisRunId) {
+                                                isTaskRunning = false
+                                                taskExecutionJob = null
+                                            }
+                                        }
                                     }
                                 }
                             },
                             onCancel = {
+                                taskRunId += 1
                                 taskExecutionJob?.cancel()
                                 taskExecutionJob = null
                                 isTaskRunning = false
                                 pendingPlan = null
                                 stepResults = emptyMap()
                                 executionFeedback = "Görev kullanıcı tarafından iptal edildi."
-                                taskHistory = taskHistory + "Görev iptal edildi."
+                                recordTaskHistory("Görev iptal edildi.")
                             }
                         )
                     }
