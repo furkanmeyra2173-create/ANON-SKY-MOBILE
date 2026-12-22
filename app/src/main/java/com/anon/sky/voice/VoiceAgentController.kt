@@ -26,11 +26,14 @@ class VoiceAgentController(
     private val appContext = context.applicationContext
     private var recognizer: SpeechRecognizer? = null
     private var detectedLanguage: String? = null
+    private var active = false
+    private var cancelled = false
 
     val isAvailable: Boolean
         get() = SpeechRecognizer.isRecognitionAvailable(appContext)
 
     fun startListening() {
+        if (active) return
         if (!isAvailable) {
             onError("No speech recognition service is available on this device.")
             return
@@ -41,6 +44,7 @@ class VoiceAgentController(
             }
         }
         detectedLanguage = null
+        cancelled = false
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             // Do not force Turkish or the device locale: let the provider identify the spoken language.
@@ -53,7 +57,9 @@ class VoiceAgentController(
         }
         try {
             recognizer?.startListening(intent)
+            active = true
         } catch (error: Exception) {
+            active = false
             onError(error.localizedMessage ?: "Could not start microphone.")
         }
     }
@@ -62,8 +68,19 @@ class VoiceAgentController(
         recognizer?.stopListening()
     }
 
+    /** Stops capture and drops the current utterance without delivering a final result. */
+    fun cancelListening() {
+        if (!active) return
+        cancelled = true
+        active = false
+        runCatching { recognizer?.cancel() }
+        onListeningChanged(false)
+    }
+
     fun destroy() {
-        recognizer?.destroy()
+        active = false
+        cancelled = false
+        runCatching { recognizer?.destroy() }
         recognizer = null
     }
 
@@ -85,6 +102,12 @@ class VoiceAgentController(
     }
 
     override fun onError(error: Int) {
+        active = false
+        if (cancelled) {
+            cancelled = false
+            onListeningChanged(false)
+            return
+        }
         onListeningChanged(false)
         val message = when (error) {
             SpeechRecognizer.ERROR_AUDIO -> "Audio capture failed."
@@ -101,6 +124,12 @@ class VoiceAgentController(
     }
 
     override fun onResults(results: Bundle?) {
+        active = false
+        if (cancelled) {
+            cancelled = false
+            onListeningChanged(false)
+            return
+        }
         onListeningChanged(false)
         val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull()?.trim().orEmpty()

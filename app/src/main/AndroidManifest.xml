@@ -1,8 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
         <intent>
@@ -27,7 +29,7 @@
         </activity>
 
         <service
-            android:name=".control.accessibility.SkyAccessibilityService"
+            android:name=".device.SkyAccessibilityService"
             android:exported="true"
             android:label="ANON SKY kontrol servisi"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -38,5 +40,10 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/sky_accessibility_service" />
         </service>
+
+        <service
+            android:name=".device.ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>
