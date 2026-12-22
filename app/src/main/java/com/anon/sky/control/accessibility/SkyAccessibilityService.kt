@@ -1,6 +1,8 @@
 package com.anon.sky.control.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.anon.sky.agent.AgentAction
@@ -45,11 +47,45 @@ class SkyAccessibilityService : AccessibilityService() {
             AgentAction.INSPECT_SCREEN -> inspectForegroundWindow()
             AgentAction.TAP -> tapVisibleTarget(step.target)
             AgentAction.SCROLL -> scrollVisibleTarget(step.target, step.value)
-            AgentAction.WAIT -> "Bekleme adımı şu an otomatik yürütülmüyor."
-            AgentAction.OPEN_APP -> "Uygulama açma bu sürümde henüz etkin değil."
-            AgentAction.TYPE_TEXT -> "Metin yazma güvenlik nedeniyle bu sürümde etkin değil."
+            AgentAction.WAIT -> "Bekleme adımı görev motoru tarafından yönetilir."
+            AgentAction.OPEN_APP -> openInstalledApp(step.target)
+            AgentAction.TYPE_TEXT -> setTextInFocusedField(step.value)
             AgentAction.NONE -> "Boş işlem yürütülemez."
         }
+    }
+
+    private fun openInstalledApp(requestedLabel: String): String {
+        val query = requestedLabel.trim()
+        if (query.isBlank() || query.length > 80) return "Uygulama adı geçersiz."
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val candidates = packageManager.queryIntentActivities(launcher, 0).asSequence()
+            .filter { it.activityInfo.packageName != packageName }
+            .map { it.loadLabel(packageManager).toString().trim() to it.activityInfo.packageName }
+            .filter { it.first.isNotBlank() }.distinctBy { it.second }.toList()
+        val exact = candidates.filter { it.first.equals(query, ignoreCase = true) }
+        val matches = if (exact.isNotEmpty()) exact else candidates.filter { it.first.contains(query, ignoreCase = true) }
+        if (matches.size != 1) return if (matches.isEmpty()) "'$query' adlı açılabilir uygulama bulunamadı." else "Birden fazla uygulama eşleşti. Daha kesin uygulama adı söyle."
+        val selected = matches.single()
+        return try {
+            val launchIntent = packageManager.getLaunchIntentForPackage(selected.second) ?: return "Uygulama başlatma bağlantısı bulunamadı."
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+            "'${selected.first}' uygulamasını açma komutu gönderildi. Açıldığını doğrulamak için ekranı kontrol et."
+        } catch (_: Exception) { "'${selected.first}' uygulaması açılamadı." }
+    }
+
+    private fun setTextInFocusedField(value: String): String {
+        val text = value.take(MAX_INPUT_LENGTH)
+        if (text.isBlank()) return "Yazılacak metin boş."
+        val root = rootInActiveWindow ?: return "Aktif ekran bulunamadı."
+        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return "Önce hedef metin alanına kendin dokunup odakla."
+        if (!field.isVisibleToUser || !field.isEditable || field.isPassword) return "Odaklanan alan güvenli metin girişi için uygun değil."
+        val fieldLabel = listOf(field.text?.toString().orEmpty(), field.contentDescription?.toString().orEmpty(), field.hintText?.toString().orEmpty(), field.viewIdResourceName.orEmpty()).joinToString(" ").lowercase()
+        val sensitive = listOf("password", "passcode", "pin", "otp", "verification code", "credit card", "card number", "cvv", "iban", "bank", "şifre", "parola", "doğrulama kodu", "kart numarası")
+        if (sensitive.any { fieldLabel.contains(it) }) return "Hassas bilgi alanlarına metin girilmez."
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        val changed = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return if (changed) "Metin giriş komutu gönderildi. Sonucu ekranda doğrula." else "Metin alanı yazmayı kabul etmedi."
     }
 
     private fun tapVisibleTarget(target: String): String {
@@ -173,6 +209,7 @@ class SkyAccessibilityService : AccessibilityService() {
         const val MAX_NODES = 250
         const val MAX_RESULTS = 60
         const val MAX_LABEL_LENGTH = 180
+        const val MAX_INPUT_LENGTH = 240
     }
 }
 
