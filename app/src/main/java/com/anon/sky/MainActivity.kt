@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.anon.sky.control.RootCapabilityProbe
 import com.anon.sky.control.RootState
 import com.anon.sky.control.accessibility.AccessibilityCapability
+import com.anon.sky.control.accessibility.AccessibilityRuntime
 import kotlinx.coroutines.launch
 
 private val SkyColors: ColorScheme = darkColorScheme(
@@ -101,6 +102,7 @@ private fun SkyDashboard() {
         mutableStateOf(AccessibilityCapability.isEnabled(context))
     }
     var selectedTab by remember { mutableStateOf(0) }
+    var screenReport by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -223,6 +225,38 @@ private fun SkyDashboard() {
                             }
                         }
                     )
+                    CapabilityCard(
+                        title = "Screen Intelligence",
+                        description = "Yalnızca sen istediğinde görünür arayüz öğelerini cihaz üzerinde analiz eder.",
+                        status = if (AccessibilityRuntime.isConnected) "Servis bağlı" else "Servis bağlantısı bekleniyor",
+                        icon = { Icon(Icons.Outlined.Hub, contentDescription = null) },
+                        actionLabel = "Ekranı analiz et",
+                        actionEnabled = accessibilityEnabled,
+                        onAction = {
+                            screenReport = AccessibilityRuntime.inspectActiveWindow()
+                                ?: "Kontrol servisi henüz bağlanmadı. Erişilebilirlik iznini açıp tekrar dene."
+                        }
+                    )
+                    screenReport?.let { report ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF101C2E)),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("EKRAN ANALİZİ", color = MaterialTheme.colorScheme.secondary,
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(report, color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 12.sp, lineHeight = 18.sp)
+                                OutlinedButton(onClick = { screenReport = null }) {
+                                    Text("Sonucu temizle")
+                                }
+                            }
+                        }
+                    }
                     Text(
                         "GÜVENLİK NOTU",
                         color = MaterialTheme.colorScheme.secondary,
