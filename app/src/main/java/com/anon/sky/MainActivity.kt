@@ -143,7 +143,7 @@ private fun SkyDashboard() {
                                 result.plan.steps.mapIndexed { index, step ->
                                     "${index + 1}. ${step.action}: ${step.description} " +
                                         "· ${step.risk} · confirmation required"
-                                }.joinToString("\\n")
+                                }.joinToString("\n")
                             }
                             voiceStatus = "AI reasoning completed · device actions are not executed"
                             voiceResponseEngine.speak(
@@ -418,7 +418,7 @@ private fun VoiceAgentCard(
             recognizedText?.let {
                 Surface(modifier = Modifier.fillMaxWidth(), color = Color(0xFF0B1728),
                     shape = RoundedCornerShape(12.dp)) {
-                    Text("RECOGNIZED SPEECH\\n$it", modifier = Modifier.padding(12.dp),
+                    Text("RECOGNIZED SPEECH\n$it", modifier = Modifier.padding(12.dp),
                         color = Color(0xFFD8E9FA), fontSize = 13.sp)
                 }
             }
@@ -430,7 +430,7 @@ private fun VoiceAgentCard(
                         Text(reply, color = Color(0xFFD8E9FA), fontSize = 13.sp, lineHeight = 18.sp)
                         planSummary?.let { plan ->
                             HorizontalDivider(color = Color(0xFF233B58))
-                            Text("PROPOSED PLAN\\n$plan", color = Color(0xFFB8D7F5), fontSize = 11.sp, lineHeight = 16.sp)
+                            Text("PROPOSED PLAN\n$plan", color = Color(0xFFB8D7F5), fontSize = 11.sp, lineHeight = 16.sp)
                         }
                     }
                 }
