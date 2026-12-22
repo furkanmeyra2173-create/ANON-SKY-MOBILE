@@ -75,6 +75,7 @@ import com.anon.sky.control.RootState
 import com.anon.sky.control.accessibility.AccessibilityCapability
 import com.anon.sky.control.accessibility.AccessibilityRuntime
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 private val SkyColors: ColorScheme = darkColorScheme(
     primary = Color(0xFF168BFF),
@@ -127,6 +128,8 @@ private fun SkyDashboard() {
     var agentPlanSummary by remember { mutableStateOf<String?>(null) }
     var pendingPlan by remember { mutableStateOf<com.anon.sky.agent.AgentPlan?>(null) }
     var executionFeedback by remember { mutableStateOf<String?>(null) }
+    var stepResults by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var taskHistory by remember { mutableStateOf<List<String>>(emptyList()) }
     val keyStore = remember(context) { ProviderKeyStore(context) }
     var selectedProvider by remember {
         mutableStateOf(AIProvider.fromName(context.getSharedPreferences("anon_sky_settings", 0).getString("selected_provider", null)))
@@ -153,6 +156,8 @@ private fun SkyDashboard() {
                         is AgentBrainResult.Success -> {
                             pendingPlan = result.plan
                             executionFeedback = null
+                            stepResults = emptyMap()
+                            taskHistory = listOf("Görev planı oluşturuldu: " + result.plan.intent)
                             agentReply = result.plan.reply
                             agentPlanSummary = if (result.plan.steps.isEmpty()) {
                                 "No device actions proposed."
@@ -294,9 +299,37 @@ private fun SkyDashboard() {
                         ActionApprovalCard(
                             plan = plan,
                             feedback = executionFeedback,
+                            stepResults = stepResults,
                             accessibilityReady = accessibilityEnabled && AccessibilityRuntime.isConnected,
-                            onExecute = { step ->
-                                executionFeedback = AccessibilityRuntime.executeApprovedStep(step)
+                            onExecute = { index, step ->
+                                scope.launch {
+                                    val result = if (step.action == com.anon.sky.agent.AgentAction.WAIT) {
+                                        val waitMs = (step.value.toLongOrNull() ?: 1000L).coerceIn(250L, 5000L)
+                                        delay(waitMs)
+                                        "Bekleme tamamlandı (" + waitMs + " ms)."
+                                    } else {
+                                        AccessibilityRuntime.executeApprovedStep(step)
+                                    }
+                                    executionFeedback = result
+                                    stepResults = stepResults + (index to result)
+                                    taskHistory = taskHistory + ("Adım " + (index + 1) + ": " + step.action + " — " + result)
+                                    if (step.action != com.anon.sky.agent.AgentAction.INSPECT_SCREEN &&
+                                        result.contains("komutu gönderildi", ignoreCase = true)) {
+                                        delay(900)
+                                        val verification = AccessibilityRuntime.inspectActiveWindow()
+                                            ?: "Ekran doğrulaması alınamadı; servis bağlı değil."
+                                        val combined = result + "\nEkran kontrolü:\n" + verification
+                                        executionFeedback = combined
+                                        stepResults = stepResults + (index to combined)
+                                        taskHistory = taskHistory + ("Doğrulama " + (index + 1) + ": " + verification)
+                                    }
+                                }
+                            },
+                            onCancel = {
+                                pendingPlan = null
+                                stepResults = emptyMap()
+                                executionFeedback = "Görev kullanıcı tarafından iptal edildi."
+                                taskHistory = taskHistory + "Görev iptal edildi."
                             }
                         )
                     }
@@ -392,7 +425,7 @@ private fun SkyDashboard() {
                 }
                 1 -> EmptyState(
                     title = "Görev geçmişi",
-                    detail = "Gemini görev planları sesli komutlardan üretiliyor. Güvenli onay ekranı, eylem yürütme ve doğrulama motoru sonraki aşamada eklenecek."
+                    detail = if (taskHistory.isEmpty()) "Henüz görev kaydı yok." else taskHistory.joinToString("\n\n")
                 )
                 else -> ProviderSettingsScreen(
                     selectedProvider = selectedProvider,
@@ -442,8 +475,10 @@ private fun SkyDashboard() {
 private fun ActionApprovalCard(
     plan: com.anon.sky.agent.AgentPlan,
     feedback: String?,
+    stepResults: Map<Int, String>,
     accessibilityReady: Boolean,
-    onExecute: (com.anon.sky.agent.AgentStep) -> Unit
+    onExecute: (Int, com.anon.sky.agent.AgentStep) -> Unit,
+    onCancel: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -466,11 +501,16 @@ private fun ActionApprovalCard(
                     Text("Hedef: ${step.target.ifBlank { "Belirtilmedi" }} · Risk: ${step.risk}",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                     Button(
-                        onClick = { onExecute(step) },
-                        enabled = accessibilityReady && step.action in setOf(
-                            com.anon.sky.agent.AgentAction.INSPECT_SCREEN,
-                            com.anon.sky.agent.AgentAction.TAP,
-                            com.anon.sky.agent.AgentAction.SCROLL
+                        onClick = { onExecute(index, step) },
+                        enabled = !stepResults.containsKey(index) && (
+                            step.action == com.anon.sky.agent.AgentAction.WAIT ||
+                            (accessibilityReady && step.action in setOf(
+                                com.anon.sky.agent.AgentAction.INSPECT_SCREEN,
+                                com.anon.sky.agent.AgentAction.TAP,
+                                com.anon.sky.agent.AgentAction.SCROLL,
+                                com.anon.sky.agent.AgentAction.OPEN_APP,
+                                com.anon.sky.agent.AgentAction.TYPE_TEXT
+                            ))
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -479,12 +519,21 @@ private fun ActionApprovalCard(
                                 com.anon.sky.agent.AgentAction.TAP -> "Bu dokunma adımını onayla"
                                 com.anon.sky.agent.AgentAction.SCROLL -> "Bu kaydırma adımını onayla"
                                 com.anon.sky.agent.AgentAction.INSPECT_SCREEN -> "Ekran analizini onayla"
-                                else -> "Bu işlem henüz desteklenmiyor"
+                                com.anon.sky.agent.AgentAction.OPEN_APP -> "Uygulama açmayı onayla"
+                                com.anon.sky.agent.AgentAction.TYPE_TEXT -> "Odaklı alana metin yazmayı onayla"
+                                com.anon.sky.agent.AgentAction.WAIT -> "Beklemeyi onayla"
+                                else -> "Bu işlem desteklenmiyor"
                             }
                         )
                     }
                 }
+                stepResults[index]?.let { result ->
+                    Text("SONUÇ: $result", color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+                }
                 if (index != plan.steps.lastIndex) HorizontalDivider(color = Color(0xFF29415E))
+            }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                Text("Görevi iptal et")
             }
             feedback?.let {
                 Text(it, color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
@@ -493,7 +542,7 @@ private fun ActionApprovalCard(
                 Text("İşlem için Android Erişilebilirlik iznini etkinleştirmen ve servisin bağlanması gerekir.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             }
-            Text("Metin yazma, uygulama açma ve hassas/geri alınamaz butonlar bu sürümde yürütülmez.",
+            Text("Her adım ayrı onay ister. Metin yalnızca senin odakladığın parola olmayan alana yazılır. Açma/yazma sonrası ekran yeniden incelenir; bu inceleme kesin başarı kanıtı değildir.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
     }
