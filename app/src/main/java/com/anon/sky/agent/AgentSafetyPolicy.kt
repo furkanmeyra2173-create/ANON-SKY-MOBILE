@@ -15,17 +15,20 @@ object AgentSafetyPolicy {
             .map { step ->
                 val locallyAssignedRisk = when (step.action) {
                     AgentAction.TYPE_TEXT -> AgentRisk.HIGH
-                    AgentAction.TAP, AgentAction.OPEN_APP -> AgentRisk.MEDIUM
+                    AgentAction.TAP -> AgentRisk.MEDIUM
+                    AgentAction.OPEN_APP -> AgentRisk.LOW
                     AgentAction.INSPECT_SCREEN, AgentAction.SCROLL, AgentAction.WAIT -> AgentRisk.LOW
                     AgentAction.NONE -> AgentRisk.LOW
                 }
+                val finalRisk = maxRisk(step.risk, locallyAssignedRisk)
                 step.copy(
                     description = step.description.take(MAX_TEXT_LENGTH),
                     target = step.target.take(100),
                     value = step.value.take(MAX_TEXT_LENGTH),
-                    risk = maxRisk(step.risk, locallyAssignedRisk),
-                    // All proposed device actions require a separate confirmation stage.
-                    requiresConfirmation = true
+                    risk = finalRisk,
+                    // Launching a selected app is a reversible, low-impact action.
+                    // All other device actions retain explicit confirmation.
+                    requiresConfirmation = step.action != AgentAction.OPEN_APP || finalRisk != AgentRisk.LOW
                 )
             }
 
