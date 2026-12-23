@@ -60,6 +60,7 @@ class TaskEngine(
     @Volatile private var running = false
     private var currentTask = ""
     private var currentLanguage: String? = null
+    private var currentLiveMode = false
     private var currentHistory: List<String> = emptyList()
     private var currentArtifacts: Map<String, String> = emptyMap()
     private var completedTurns = 0
@@ -220,6 +221,7 @@ class TaskEngine(
         running = true
         currentTask = transcript
         currentLanguage = language
+        currentLiveMode = detectLiveMode(transcript)
         currentHistory = emptyList()
         currentArtifacts = restoredArtifacts
         completedTurns = startTurn
@@ -231,9 +233,14 @@ class TaskEngine(
         hudHeadline = when {
             resumed -> "Göreve devam ediliyor…"
             isRedirect -> "Görev yönlendirildi"
+            currentLiveMode -> "Canlı mod · gerçek uygulamalarla görünür çalışma"
             else -> "Hazırlanıyor…"
         }
-        hudDetail = if (workspace.isConnected()) "Çalışma klasörü: ${workspace.folderLabel()}" else "Çalışma klasörü bağlı değil"
+        hudDetail = if (workspace.isConnected()) {
+            "Depolama: " + workspace.storageSummary().take(160)
+        } else {
+            "Depolama erişimi yok · Sistem İzinleri veya Bağlantılar"
+        }
         publishHud()
         saveCheckpoint(startTurn)
         job = scope.launch {
@@ -286,6 +293,10 @@ class TaskEngine(
         )
         if (isRedirect) speak("Tamam, yönü değiştiriyorum.", language)
         val actionHistory = mutableListOf<String>()
+        if (currentLiveMode) {
+            actionHistory += "ÇALIŞMA DÖNGÜSÜ: GÖZLE → ANLA → PLANLA → UYGULA → DOĞRULA. CANLI MOD AÇIK: kullanıcı işlemleri gerçek uygulamalarda görür."
+            actionHistory += "STORAGE: " + workspace.storageSummary().take(320)
+        }
         if (isRedirect) {
             actionHistory += "KULLANICI GÖREVİ YÖNLENDİRDİ. Önceki görev: " + previousTask.take(240)
             actionHistory += previousHistory.takeLast(8)
@@ -297,10 +308,14 @@ class TaskEngine(
         val codeLanguage = detectCodeLanguage(transcript)
         val reuseRestored = restoredArtifacts.isNotEmpty() && (resumed || codeLanguage == null)
         if (codeLanguage != null && !reuseRestored) {
-            setHud(headline = "Kod ajanı kaynak dosyaları hazırlıyor…", detail = "Bu işlem birkaç saniye sürebilir", step = startTurn + 1)
+            setHud(
+                headline = if (currentLiveMode) "Canlı mod · kaynak kod hazırlanıyor…" else "Kod ajanı kaynak dosyaları hazırlıyor…",
+                detail = if (currentLiveMode) "Hazırlanan kod birazdan gerçek editörde görünür şekilde yazılacak" else "Bu işlem birkaç saniye sürebilir",
+                step = startTurn + 1
+            )
             val existing = gatherExistingWorkspaceFiles()
             val project = try {
-                brain.generateProject(transcript, codeLanguage, existing)
+                brain.generateProject(transcript, codeLanguage, existing, live = currentLiveMode)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -314,7 +329,8 @@ class TaskEngine(
             currentArtifacts = project.files.associate { it.fileName.lowercase() to it.code }
             history.append("Kod ajanı hazırladı: " + project.files.joinToString(", ") { it.fileName })
             setHud(
-                headline = "Kod hazır: " + project.files.joinToString(", ") { it.fileName }.take(80),
+                headline = (if (currentLiveMode) "Kod hazır (canlı yazılacak): " else "Kod hazır: ") +
+                    project.files.joinToString(", ") { it.fileName }.take(80),
                 detail = project.summary.take(140),
                 step = startTurn + 1
             )
@@ -328,13 +344,19 @@ class TaskEngine(
         }
 
         val rootAvailable = withContext(Dispatchers.IO) { RootEngine.isAvailable() }
+        val installedApps = ui.installedApps().joinToString("; ") { "${it.first} [${it.second}]" }.take(3_000)
         var observation = screen.snapshot()
         for (turn in startTurn until MAX_TURNS) {
             currentCoroutineContext().ensureActive()
             val stepNumber = turn + 1
+            // GÖZLE → ANLA → PLANLA: real accessibility tree + optional frame/OCR, then one AI decision.
             setHud(
-                headline = "Sonraki adım planlanıyor…",
-                detail = if (observation.errors.isNotEmpty()) "Ekranda hata mesajı var" else "",
+                headline = "GÖZLE → PLANLA · ekran okunuyor…",
+                detail = when {
+                    observation.errors.isNotEmpty() -> "Ekranda hata mesajı var"
+                    currentLiveMode -> "Canlı mod · gerçek uygulama ekranı"
+                    else -> ""
+                },
                 step = stepNumber
             )
             val frame = if (ScreenFrameProvider.isActive) ScreenFrameProvider.capture() else null
@@ -346,6 +368,9 @@ class TaskEngine(
                 recentActions = actionHistory.joinToString("\n"),
                 preparedFiles = currentArtifacts,
                 workspaceConnected = workspace.isConnected(),
+                storageDescription = workspace.storageSummary(),
+                liveMode = currentLiveMode,
+                installedApps = installedApps,
                 screenshotJpeg = frame?.jpeg,
                 ocrText = ocrText,
                 rootAvailable = rootAvailable,
@@ -403,15 +428,16 @@ class TaskEngine(
                     }
 
                     val actionLabel = describeAction(safeStep)
+                    // UYGULA: one real action through UiActions, the storage engine or GitHub.
                     setHud(
-                        headline = actionLabel,
+                        headline = "UYGULA · $actionLabel",
                         detail = safeStep.description.take(140),
                         step = stepNumber,
                         recent = actionHistory.lastOrNull().orEmpty()
                     )
                     val eventsBefore = screen.eventCounter()
                     val execution = try {
-                        executeStep(safeStep, transcript, confirmed = needsApproval)
+                        executeStep(safeStep, transcript, confirmed = needsApproval, stepNumber = stepNumber)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -423,8 +449,9 @@ class TaskEngine(
                     currentHistory = actionHistory.toList()
                     completedTurns = stepNumber
                     saveCheckpoint(stepNumber)
+                    // DOĞRULA: read the real screen again after the action settles.
                     setHud(
-                        headline = actionLabel,
+                        headline = "DOĞRULA · $actionLabel",
                         detail = resultText.replace('\n', ' ').take(140),
                         step = stepNumber,
                         recent = "Son: $actionLabel"
@@ -509,7 +536,18 @@ class TaskEngine(
     // Action execution
     // ------------------------------------------------------------------
 
-    private suspend fun executeStep(step: AgentStep, originalTask: String, confirmed: Boolean): ActionResult = when (step.action) {
+    private suspend fun executeStep(
+        step: AgentStep,
+        originalTask: String,
+        confirmed: Boolean,
+        stepNumber: Int
+    ): ActionResult {
+        // Live mode guarantees the visible workflow: files and shell commands cannot be
+        // produced in the background while the user is watching real apps.
+        if (currentLiveMode && step.action in LIVE_BLOCKED_ACTIONS) {
+            return ActionResult(false, liveBlockedMessage(step.action))
+        }
+        return when (step.action) {
         AgentAction.OPEN_APP -> ui.openApp(step.target)
         AgentAction.CLOSE_APP -> closeApp(step.target)
         AgentAction.TAP -> ui.tap(step.target, confirmed)
@@ -518,7 +556,19 @@ class TaskEngine(
         AgentAction.DRAG -> ui.drag(step.target, step.value)
         AgentAction.SWIPE -> ui.swipe(step.target)
         AgentAction.SCROLL -> ui.scroll(step.target, step.value)
-        AgentAction.TYPE_TEXT -> ui.typeText(step.value)
+        AgentAction.TYPE_TEXT -> {
+            val progress: ((Int, Int) -> Unit)? = if (currentLiveMode) { typed, total ->
+                val percent = if (total == 0) 100 else (typed * 100 / total).coerceIn(0, 100)
+                setHud(
+                    headline = "Canlı yazılıyor (%$percent)",
+                    detail = step.description.take(50) + " · $typed/$total karakter",
+                    step = stepNumber,
+                    recent = hudRecent
+                )
+            } else null
+            ui.typeText(step.value, live = currentLiveMode, onProgress = progress)
+        }
+        AgentAction.TYPE_ARTIFACT -> typeArtifact(step, stepNumber)
         AgentAction.CLEAR_TEXT -> ui.clearText()
         AgentAction.COPY_TEXT -> ui.copyText(step.value)
         AgentAction.PASTE_TEXT -> ui.pasteText()
@@ -540,7 +590,7 @@ class TaskEngine(
             if (!workspace.isConnected()) {
                 ActionResult(
                     ok = false,
-                    message = "Çalışma klasörü bağlı değil. Kullanıcı Bağlantılar ekranından bir klasör seçmeli.",
+                    message = "Depolama erişimi yok. Kullanıcı Sistem İzinleri ekranından tüm dosyalara erişim iznini vermeli veya Bağlantılar ekranından bir klasör eklemeli.",
                     fatal = true,
                     uiChanged = false
                 )
@@ -551,6 +601,7 @@ class TaskEngine(
         AgentAction.GITHUB_REPOS, AgentAction.GITHUB_READ, AgentAction.GITHUB_PUSH,
         AgentAction.GITHUB_BRANCH, AgentAction.GITHUB_PR, AgentAction.GITHUB_ACTIONS -> executeGithubStep(step)
         AgentAction.NONE -> ActionResult(true, "İşlem yok.", uiChanged = false)
+        }
     }
 
     private suspend fun executeFileStep(step: AgentStep, originalTask: String): ActionResult = when (step.action) {
@@ -624,7 +675,7 @@ class TaskEngine(
             if (parsed == null) {
                 ActionResult(false, "GitHub hedefi 'owner/repo/dosya/yolu' biçiminde olmalı.")
             } else if (!workspace.isConnected()) {
-                ActionResult(false, "GitHub'a göndermek için önce Bağlantılar ekranından çalışma klasörü bağlanmalı.")
+                ActionResult(false, "GitHub'a göndermek için depolama erişimi gerekli: Sistem İzinleri'nden tüm dosyalara erişim izni ver veya Bağlantılar'dan klasör ekle.")
             } else {
                 val parts = step.value.split('|', limit = 2).map { it.trim() }
                 val message = parts.getOrElse(0) { "" }
@@ -745,7 +796,7 @@ class TaskEngine(
     }
 
     private suspend fun writeFile(step: AgentStep): ActionResult {
-        val clean = AgentSafetyPolicy.sanitizeWorkspacePath(step.target)
+        val clean = workspace.normalizePath(step.target)?.takeIf { it.isNotBlank() }
             ?: return ActionResult(false, "Dosya yolu geçersiz: ${step.target.take(80)}")
         val artifact = currentArtifacts[clean.substringAfterLast('/').lowercase()]
         val content = if (step.value.isNotBlank()) step.value else artifact
@@ -905,9 +956,54 @@ class TaskEngine(
         }.getOrDefault(emptyMap())
     }
 
+    /**
+     * LIVE mode: the user wants to watch real apps do the work (open editor, type code
+     * visibly, save, open browser, run, verify). Background file creation stays available
+     * in normal mode.
+     */
+    private fun detectLiveMode(text: String): Boolean {
+        val t = text.lowercase()
+        if (LIVE_HINTS_TR.any { t.contains(it) }) return true
+        return LIVE_HINTS_EN.any { hint ->
+            if (hint.contains(' ')) t.contains(hint)
+            else Regex("(?<![a-z])${Regex.escape(hint)}(?![a-z])").containsMatchIn(t)
+        }
+    }
+
+    private suspend fun typeArtifact(step: AgentStep, stepNumber: Int): ActionResult {
+        val requested = step.target.trim()
+        val available = currentArtifacts.keys.joinToString(", ").ifBlank { "yok" }
+        if (requested.isBlank()) {
+            return ActionResult(false, "TYPE_ARTIFACT için hedef dosya adı gerekli (ör. index.html). Hazır dosyalar: $available")
+        }
+        val key = requested.substringAfterLast('/').lowercase()
+        val code = currentArtifacts[key]
+            ?: return ActionResult(false, "Hazır kod dosyası bulunamadı: $requested. Hazır dosyalar: $available")
+        val fileName = requested.substringAfterLast('/')
+        return ui.typeArtifact(fileName, code) { typed, total ->
+            val percent = if (total == 0) 100 else (typed * 100 / total).coerceIn(0, 100)
+            setHud(
+                headline = "Canlı yazılıyor (%$percent)",
+                detail = "$fileName · $typed/$total karakter editörde görünüyor",
+                step = stepNumber,
+                recent = hudRecent
+            )
+        }
+    }
+
+    private fun liveBlockedMessage(action: AgentAction): String = when (action) {
+        AgentAction.WRITE_FILE ->
+            "Canlı mod etkin: WRITE_FILE engellendi. Kodu gerçek kod editöründe görünür şekilde yaz: OPEN_APP → editörde dosyayı aç → TYPE_ARTIFACT → kaydet."
+        AgentAction.CREATE_FOLDER ->
+            "Canlı mod etkin: CREATE_FOLDER engellendi. Klasörü editörün veya dosya yöneticisinin arayüzünden oluştur."
+        AgentAction.RUN_COMMAND ->
+            "Canlı mod etkin: RUN_COMMAND engellendi. Komutu terminal uygulamasının arayüzünde görünür şekilde çalıştır; web projeleri için OPEN_PREVIEW kullan."
+        else -> "Canlı mod etkin: ${action.name} arka planda engellendi; gerçek uygulama arayüzünü kullan."
+    }
+
     private fun detectCodeLanguage(text: String): String? {
         val t = text.lowercase()
-        val language = when {
+        val named = when {
             t.contains("html") || t.contains("htm") -> "HTML"
             t.contains("javascript") || t.contains("java script") || Regex("\\bjs\\b").containsMatchIn(t) -> "JavaScript"
             t.contains("typescript") -> "TypeScript"
@@ -921,9 +1017,12 @@ class TaskEngine(
             t.contains("sql") -> "SQL"
             t.contains("java") -> "Java"
             else -> null
-        } ?: return null
+        }
         val hasVerb = CREATION_VERBS.any { t.contains(it) }
-        return language.takeIf { hasVerb }
+        if (named != null) return named.takeIf { hasVerb }
+        // Unnamed small app/game requests default to a self-contained HTML file.
+        if (hasVerb && APP_HINTS.any { t.contains(it) }) return "HTML"
+        return null
     }
 
     private fun isTextCodeFile(name: String): Boolean {
@@ -957,6 +1056,7 @@ class TaskEngine(
         AgentAction.SWIPE -> "Ekran kaydırılıyor: " + step.target.ifBlank { "aşağı" }.take(20)
         AgentAction.SCROLL -> "Kaydırılıyor: " + step.target.ifBlank { step.description }.take(40)
         AgentAction.TYPE_TEXT -> "Yazılıyor: " + step.description.take(48).ifBlank { "${step.value.length} karakter" }
+        AgentAction.TYPE_ARTIFACT -> "Canlı kod yazılıyor: " + step.target.ifBlank { "hazır kod" }.take(40)
         AgentAction.CLEAR_TEXT -> "Metin temizleniyor"
         AgentAction.COPY_TEXT -> "Panoya kopyalanıyor"
         AgentAction.PASTE_TEXT -> "Panodan yapıştırılıyor"
@@ -989,15 +1089,37 @@ class TaskEngine(
     }
 
     private companion object {
-        const val MAX_TURNS = 24
+        const val MAX_TURNS = 36
         const val MIN_SETTLE_MS = 130L
         const val SHORT_SETTLE_TIMEOUT_MS = 650L
         const val LONG_SETTLE_TIMEOUT_MS = 1_800L
 
+        /** Background shortcuts that are not allowed while the user watches live apps. */
+        val LIVE_BLOCKED_ACTIONS = setOf(AgentAction.WRITE_FILE, AgentAction.CREATE_FOLDER, AgentAction.RUN_COMMAND)
+
+        val LIVE_HINTS_TR = listOf(
+            "canlı", "canli", "ekranda", "görünür", "gorunur", "izleyerek", "izleyeyim",
+            "göstererek", "bana göster", "ekranda göster", "editörü aç", "editörünü aç", "editörde", "editör içine",
+            "kod editör", "uygulamada aç", "uygulamayı aç", "adım adım", "acode", "spck", "treb edit",
+            "codeassist", "squircle", "kodex", "gözümün önünde", "elle yaz", "yazarak göster",
+            "terminali aç", "terminalde çalıştır"
+        )
+        val LIVE_HINTS_EN = listOf(
+            "live", "visibly", "visible", "on screen", "on-screen", "watch me", "watch it",
+            "let me watch", "in the editor", "open the editor", "show me", "step by step",
+            "real-time", "realtime", "in the app", "open terminal", "acode", "spck"
+        )
+
+        val APP_HINTS = listOf(
+            "html", "web", "site", "sayfa", "uygulama", "oyun", "game",
+            "hesap makinesi", "hesap makinesı", "sayaç", "sayac", "todo", "yapılacaklar",
+            "form", "landing", "portfolyo", "portfolio", "dashboard", "panel"
+        )
+
         val CREATION_VERBS = listOf(
             "kodla", "kod yaz", "kod oluştur", "kod üret", "kod düzelt", "kod ekle",
-            "yaz", "oluştur", "üret", "düzelt", "geliştir", "ekle", "tamamla",
-            "create", "write", "generate", "build", "make", "fix", "debug", "code", "programla"
+            "yaz", "oluştur", "üret", "düzelt", "geliştir", "ekle", "tamamla", "yap", "hazırla", "kur",
+            "create", "write", "generate", "build", "make", "fix", "debug", "code", "programla", "develop", "implement"
         )
 
         val CODE_EXTENSIONS = setOf(

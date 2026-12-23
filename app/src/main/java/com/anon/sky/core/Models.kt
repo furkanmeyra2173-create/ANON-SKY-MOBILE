@@ -12,6 +12,7 @@ enum class AgentAction {
     SWIPE,
     SCROLL,
     TYPE_TEXT,
+    TYPE_ARTIFACT,
     CLEAR_TEXT,
     COPY_TEXT,
     PASTE_TEXT,

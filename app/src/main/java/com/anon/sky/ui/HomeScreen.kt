@@ -145,6 +145,7 @@ fun HomeScreen(onOpen: (String) -> Unit) {
                 aiConfigured = brain.hasKey(provider)
                 serviceConnected = AccessibilityRuntime.isConnected
                 visionActive = AccessibilityRuntime.isVisionActive
+                AccessibilityRuntime.syncOrbitState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -155,6 +156,7 @@ fun HomeScreen(onOpen: (String) -> Unit) {
         while (true) {
             serviceConnected = AccessibilityRuntime.isConnected
             visionActive = AccessibilityRuntime.isVisionActive
+            AccessibilityRuntime.syncOrbitState()
             delay(700L)
         }
     }
@@ -253,10 +255,15 @@ fun HomeScreen(onOpen: (String) -> Unit) {
                             else -> {
                                 val next = !orbitVisible
                                 val ok = AccessibilityRuntime.setOrbitVisible(next)
-                                status = when {
-                                    !ok -> "ORBIT yüzen düğmesi değiştirilemedi."
-                                    next -> "ORBIT yüzen düğmesi açıldı."
-                                    else -> "ORBIT yüzen düğmesi kapatıldı."
+                                if (next && !ok) {
+                                    status = "Yüzen düğme başlatılamadı: " +
+                                        (AccessibilityRuntime.orbitFailureReason() ?: "katman eklenemedi") +
+                                        ". Sistem İzinleri ekranında erişilebilirlik ve katman iznini kontrol et."
+                                    onOpen("permissions")
+                                } else if (!ok) {
+                                    status = "ORBIT yüzen düğmesi kapatılamadı. Erişilebilirlik servisini kontrol et."
+                                } else {
+                                    status = if (next) "ORBIT yüzen düğmesi açıldı." else "ORBIT yüzen düğmesi kapatıldı."
                                 }
                             }
                         }

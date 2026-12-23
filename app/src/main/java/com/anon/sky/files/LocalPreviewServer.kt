@@ -25,10 +25,10 @@ object LocalPreviewServer {
     private var port: Int = 0
 
     fun createPreview(context: Context, htmlPath: String): Result<String> = runCatching {
-        val clean = AgentSafetyPolicy.sanitizeWorkspacePath(htmlPath)
-            ?: throw IllegalArgumentException("Dosya yolu geçersiz: $htmlPath")
         val store = WorkspaceStore(context)
-        if (!store.exists(clean)) throw IllegalStateException("Dosya çalışma klasöründe bulunamadı: $clean")
+        val clean = store.normalizePath(htmlPath)?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("Dosya yolu geçersiz: $htmlPath")
+        if (!store.exists(clean)) throw IllegalStateException("Dosya depolamada bulunamadı: $clean")
         val activePort = ensureServer()
         val token = UUID.randomUUID().toString().replace("-", "").take(10)
         synchronized(sessions) {
@@ -47,7 +47,10 @@ object LocalPreviewServer {
     @Synchronized
     private fun ensureServer(): Int {
         if (serverSocket != null && port > 0) return port
-        val socket = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        // Bind explicitly to IPv4 loopback. InetAddress.getLoopbackAddress() resolves to ::1 on
+        // Android while the preview URL is http://127.0.0.1:port, so browsers would get ECONNREFUSED.
+        val loopbackV4 = InetAddress.getByAddress("127.0.0.1", byteArrayOf(127, 0, 0, 1))
+        val socket = ServerSocket(0, 8, loopbackV4)
         serverSocket = socket
         port = socket.localPort
         thread(isDaemon = true, name = "anon-sky-preview") {

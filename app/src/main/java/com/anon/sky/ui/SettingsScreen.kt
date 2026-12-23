@@ -56,7 +56,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 valueRange = 30f..100f
             )
             Text(
-                "Düğme kullanılmadığında küçülür ve yarı saydam olur. Bu ayar düğmenin görünürlüğünü belirler.",
+                "Ayar yüzen düğmeye hemen uygulanır ve kaydedilir. Düğme açıkken değeri değiştirdiğinde saydamlık anında güncellenir.",
                 color = SkyMuted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -87,7 +87,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 
         SkyCard {
             Overline("UYGULAMA")
-            Text("ANON SKY Mobile · v1.1.1", color = SkyText, fontSize = 14.sp)
+            Text("ANON SKY Mobile · v1.2.0", color = SkyText, fontSize = 14.sp)
             Text(
                 "Full AI Computer Use ve Android kontrol sistemi. API anahtarları Android Keystore ile şifrelenir; görev geçmişi cihazda kalır.",
                 color = SkyMuted,

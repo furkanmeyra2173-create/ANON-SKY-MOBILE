@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,6 +23,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +37,9 @@ import androidx.core.content.ContextCompat
 import com.anon.sky.device.AccessibilityRuntime
 import com.anon.sky.device.RootEngine
 import com.anon.sky.device.ScreenCaptureService
+import com.anon.sky.files.StorageTree
+import com.anon.sky.files.WorkspaceStore
+import com.anon.sky.files.openAllFilesAccessSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -45,8 +50,12 @@ import kotlinx.coroutines.withContext
 fun PermissionsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val workspace = remember { WorkspaceStore(context) }
 
     var connected by remember { mutableStateOf(AccessibilityRuntime.isConnected) }
+    val orbitVisible by AccessibilityRuntime.orbitVisible.collectAsState()
+    var orbitStatus by remember { mutableStateOf("") }
+    var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var visionActive by remember { mutableStateOf(AccessibilityRuntime.isVisionActive) }
     var visionStatus by remember { mutableStateOf("") }
     var visionRequestedAt by remember { mutableStateOf(0L) }
@@ -56,11 +65,19 @@ fun PermissionsScreen(onBack: () -> Unit) {
     var notifGranted by remember {
         mutableStateOf(Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
     }
+    var hasShared by remember { mutableStateOf(workspace.hasSharedAccess()) }
+    var trees by remember { mutableStateOf(workspace.trees()) }
+    var storageStatus by remember { mutableStateOf("") }
     var rootStatus by remember { mutableStateOf("Kontrol ediliyor…") }
     var rootBusy by remember { mutableStateOf(false) }
 
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifGranted = it }
+    val legacyStorageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val granted = result[Manifest.permission.WRITE_EXTERNAL_STORAGE] == true
+        hasShared = workspace.hasSharedAccess()
+        storageStatus = if (granted) "Depolama izni verildi." else "Depolama izni verilmedi."
+    }
     val captureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
@@ -79,7 +96,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
         rootBusy = true
         rootStatus = "Kontrol ediliyor…"
         val available = withContext(Dispatchers.IO) { RootEngine.isAvailable(refresh = true) }
-        rootStatus = if (available) "Root erişimi var (su çalışıyor)." else "Root erişimi yok — erişilebilirlik ve SAF modu kullanılıyor."
+        rootStatus = if (available) "Root erişimi var (su çalışıyor)." else "Root erişimi yok — erişilebilirlik ve depolama modu kullanılıyor."
         rootBusy = false
     }
 
@@ -87,12 +104,16 @@ fun PermissionsScreen(onBack: () -> Unit) {
         checkRoot()
         while (true) {
             connected = AccessibilityRuntime.isConnected
+            AccessibilityRuntime.syncOrbitState()
             val active = AccessibilityRuntime.isVisionActive
             visionActive = active
             micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             if (Build.VERSION.SDK_INT >= 33) {
                 notifGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             }
+            canDrawOverlays = Settings.canDrawOverlays(context)
+            hasShared = withContext(Dispatchers.IO) { workspace.hasSharedAccess() }
+            trees = withContext(Dispatchers.IO) { workspace.trees() }
             if (visionStatus.startsWith("Ekran paylaşımı açılıyor")) {
                 if (active) {
                     visionStatus = "Ekran paylaşımı açık."
@@ -104,7 +125,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             } else if (visionStatus == "Kapatılıyor…" && !active) {
                 visionStatus = "Ekran paylaşımı kapalı."
             }
-            delay(700L)
+            delay(800L)
         }
     }
 
@@ -130,7 +151,123 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 }
             }) { Text("Erişilebilirlik Ayarları") }
             Text(
-                "Sistem Ayarları → Erişilebilirlik → ANON SKY anahtarını aç. Servis kapatılırsa ORBIT çalışmaz.",
+                "Sistem Ayarları → Erişilebilirlik → ANON SKY anahtarını aç. Servis kapatılırsa ORBIT çalışmaz ve yüzen düğme kaybolur. Uygulama arka plandayken servis çalışmaya devam eder.",
+                color = SkyMuted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        SkyCard {
+            Overline("ORBIT YÜZEN DÜĞME")
+            Text(
+                when {
+                    !connected -> "Erişilebilirlik servisi kapalı. Servis açılmadan yüzen düğme başlatılamaz."
+                    orbitVisible -> "Açık · düğme diğer uygulamaların üzerinde görünüyor."
+                    else -> "Kapalı · ana ekrandaki ORBIT CORE düğmesiyle aç."
+                },
+                color = when {
+                    !connected -> SkyAmber
+                    orbitVisible -> SkyGreen
+                    else -> SkyMuted
+                },
+                fontSize = 13.sp
+            )
+            Text(
+                "Yedek katman izni (Diğer uygulamaların üzerinde göster): " +
+                    if (canDrawOverlays) "verildi." else "yok. Birincil yöntem erişilebilirlik katmanı olduğu için zorunlu değildir; üretici bu katmanı engellerse gerekir.",
+                color = SkyMuted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    if (!AccessibilityRuntime.isConnected) {
+                        orbitStatus = "Erişilebilirlik servisi bağlı değil. Önce servisi aç."
+                    } else {
+                        val next = !orbitVisible
+                        val ok = AccessibilityRuntime.setOrbitVisible(next)
+                        orbitStatus = when {
+                            ok && next -> "Yüzen düğme açıldı; diğer uygulamalarda da görünür."
+                            ok -> "Yüzen düğme kapatıldı."
+                            next -> "Başlatılamadı: " + (AccessibilityRuntime.orbitFailureReason() ?: "bilinmeyen katman hatası")
+                            else -> "Kapatılamadı."
+                        }
+                    }
+                }) { Text(if (orbitVisible) "Yüzen Düğmeyi Kapat" else "Yüzen Düğmeyi Aç") }
+                if (!canDrawOverlays) {
+                    OutlinedButton(onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }.onFailure { orbitStatus = "Katman izni ayarı açılamadı." }
+                    }) { Text("Katman İzni Ver") }
+                }
+            }
+            if (orbitStatus.isNotBlank()) {
+                Text(orbitStatus, color = SkyCyan, fontSize = 12.sp)
+            }
+            Text(
+                "Düğme TYPE_ACCESSIBILITY_OVERLAY katmanıyla eklenir; bu yüzden ayrı bir izin gerekmez. Eklenemezse ve katman izni verilmişse TYPE_APPLICATION_OVERLAY denenir. Parmakla taşınır, bırakınca en yakın ekran kenarına tutunur; saydamlığı Ayarlar ekranından veya düğme menüsünden değişir.",
+                color = SkyMuted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+
+        SkyCard {
+            Overline("ORTAK DEPOLAMA ERİŞİMİ")
+            Text(
+                when {
+                    hasShared && Build.VERSION.SDK_INT >= 30 -> "Tüm dosyalara erişim açık."
+                    hasShared -> "Depolama izni açık."
+                    Build.VERSION.SDK_INT >= 30 -> "Tüm dosyalara erişim kapalı."
+                    else -> "Depolama izni verilmedi."
+                },
+                color = if (hasShared) SkyGreen else SkyAmber,
+                fontSize = 13.sp
+            )
+            Text(
+                if (hasShared) {
+                    "Documents, Download, Pictures, Movies, Music, DCIM ve diğer ortak klasörlerin tamamı kullanılabilir. Ek kalıcı SAF klasörleri de geçerlidir."
+                } else {
+                    "Şu an yalnızca Bağlantılar ekranında eklediğin kalıcı SAF klasörleri kullanılabilir."
+                },
+                color = SkyMuted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            if (!hasShared && Build.VERSION.SDK_INT >= 30) {
+                Button(onClick = {
+                    if (!openAllFilesAccessSettings(context)) {
+                        storageStatus = "Ayar ekranı açılamadı. Sistem Ayarları → Uygulamalar → ANON SKY → Kullanılabilir tüm dosyalar yolunu kullan."
+                    }
+                }) { Text("Tüm Dosyalara Erişim İzni Ver") }
+            }
+            if (!hasShared && Build.VERSION.SDK_INT <= 29) {
+                Button(onClick = {
+                    legacyStorageLauncher.launch(
+                        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    )
+                }) { Text("Depolama İzni Ver") }
+            }
+            val availableTrees = trees.filter(StorageTree::available)
+            Text(
+                "Kalıcı SAF klasörleri: " + if (availableTrees.isEmpty()) "yok (Bağlantılar ekranından ekleyebilirsin)"
+                else availableTrees.joinToString(", ") { it.alias },
+                color = SkyText,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            if (storageStatus.isNotBlank()) {
+                Text(storageStatus, color = SkyCyan, fontSize = 12.sp)
+            }
+            Text(
+                "Android 11–16'da bu izin özel uygulama erişimidir: Ayarlar'da 'Kullanılabilir tüm dosyalar' anahtarıdır ve Environment.isExternalStorageManager() ile denetlenir. Google Play bu izni kısıtlar; doğrudan kurulan APK'da kullanıcı sistem ayarından verir. Android/data, Android/obb ve Android/sandbox korumalı uygulama verileridir; uygulama bu alanlara erişmez.",
                 color = SkyMuted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -210,7 +347,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 Text(if (rootBusy) "Kontrol ediliyor…" else "Yeniden Kontrol Et")
             }
             Text(
-                "Root yalnızca cihazda gerçekten su çalışıyorsa kullanılır. Root yoksa ajan erişilebilirlik ve kullanıcı klasörüyle çalışır; root varmış gibi gösterilmez.",
+                "Root yalnızca cihazda gerçekten su çalışıyorsa kullanılır. Root yoksa ajan erişilebilirlik ve depolama erişimiyle çalışır; root varmış gibi gösterilmez.",
                 color = SkyMuted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -224,7 +361,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 color = SkyText,
                 fontSize = 13.sp
             )
-            Text("ANON SKY v1.1.1", color = SkyMuted, fontSize = 12.sp)
+            Text("ANON SKY v1.2.0", color = SkyMuted, fontSize = 12.sp)
         }
     }
 }

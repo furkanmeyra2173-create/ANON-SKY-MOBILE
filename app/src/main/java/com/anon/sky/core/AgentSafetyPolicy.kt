@@ -81,11 +81,11 @@ object AgentSafetyPolicy {
     /** Normalizes a relative workspace path. Returns null for absolute, traversal or empty paths. */
     fun sanitizeWorkspacePath(raw: String): String? {
         val cleaned = raw.trim().replace('\\', '/').trim('/')
-        if (cleaned.isEmpty() || cleaned.length > 240) return null
+        if (cleaned.isEmpty() || cleaned.length > 400) return null
         if (cleaned.contains('\u0000')) return null
         val parts = cleaned.split('/').filter { it.isNotBlank() }
         if (parts.isEmpty()) return null
-        if (parts.any { it == "." || it == ".." || it.contains(':') || it.length > 100 }) return null
+        if (parts.any { it == "." || it == ".." || it.contains(':') || it.length > 150 }) return null
         return parts.joinToString("/")
     }
 

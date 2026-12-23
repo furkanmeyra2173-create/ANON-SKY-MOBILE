@@ -39,9 +39,17 @@ object AccessibilityRuntime {
         _orbitVisible.value = visible
     }
 
-    /** Shows or hides the floating ORBIT bubble through the real service. */
+    /** Adds or removes the real floating ORBIT bubble. True only if the window is in the requested state. */
     fun setOrbitVisible(visible: Boolean): Boolean =
         activeService?.setOrbitVisible(visible) ?: false
+
+    /** Re-reads the real overlay window state into [orbitVisible]. */
+    fun syncOrbitState() {
+        activeService?.syncOrbitState()
+    }
+
+    /** Why the last bubble add failed (e.g. BadTokenException); null when it worked. */
+    fun orbitFailureReason(): String? = activeService?.orbitErrorMessage()
 
     fun submitVoiceTask(transcript: String, language: String?): Boolean =
         activeService?.submitVoiceTask(transcript, language) ?: false

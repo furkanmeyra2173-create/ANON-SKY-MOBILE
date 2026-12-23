@@ -2,7 +2,9 @@ package com.anon.sky.device
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import com.anon.sky.ai.GitHubClient
@@ -40,7 +42,7 @@ class SkyAccessibilityService : AccessibilityService() {
         val ui = UiActions(this)
         voiceResponseEngine = VoiceResponseEngine(this)
         overlay = OrbitOverlay(
-            context = this,
+            service = this,
             onMicToggle = {
                 microphoneArmed = !microphoneArmed
                 overlay.setMicEnabled(microphoneArmed)
@@ -169,6 +171,17 @@ class SkyAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::overlay.isInitialized) runCatching { overlay.onConfigurationChanged() }
+    }
+
+    /** Called when the user turns the accessibility service off or the system unbinds it. */
+    override fun onUnbind(intent: Intent?): Boolean {
+        cleanupComponents()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         cleanupComponents()
         super.onDestroy()
@@ -189,20 +202,43 @@ class SkyAccessibilityService : AccessibilityService() {
     // Bridge used by AccessibilityRuntime (app UI)
     // ------------------------------------------------------------------
 
-    fun isOrbitVisible(): Boolean = orbitVisible
+    fun isOrbitVisible(): Boolean = orbitVisible && (!::overlay.isInitialized || overlay.isBubbleVisible)
 
-    fun setOrbitVisible(visible: Boolean): Boolean = runCatching {
-        if (visible && !orbitVisible) {
-            overlay.setBubbleVisible(true)
-            orbitVisible = true
-        } else if (!visible && orbitVisible) {
-            overlay.setBubbleVisible(false)
-            orbitVisible = false
-            voiceController.cancelListening()
+    /**
+     * Adds or removes the real floating bubble. Returns true only when the bubble is
+     * now in the requested state, so the home screen never shows ACTIVE on failure.
+     */
+    fun setOrbitVisible(visible: Boolean): Boolean {
+        val ok = try {
+            if (visible) {
+                orbitVisible = overlay.setBubbleVisible(true) && overlay.isBubbleVisible
+            } else {
+                overlay.setBubbleVisible(false)
+                orbitVisible = false
+                if (::voiceController.isInitialized) runCatching { voiceController.cancelListening() }
+            }
+            orbitVisible == visible
+        } catch (error: Exception) {
+            orbitVisible = if (::overlay.isInitialized) runCatching { overlay.isBubbleVisible }.getOrDefault(false) else false
+            false
         }
         AccessibilityRuntime.updateOrbitVisible(orbitVisible)
-        true
-    }.getOrDefault(false)
+        return ok
+    }
+
+    /** Real reason the bubble window could not be added (e.g. BadTokenException). */
+    fun orbitErrorMessage(): String? =
+        if (::overlay.isInitialized) overlay.lastError else null
+
+    /** Keeps the home screen's ORBIT state in sync with the real window attachment. */
+    fun syncOrbitState() {
+        if (!::overlay.isInitialized) return
+        val attached = runCatching { overlay.isBubbleVisible }.getOrDefault(false)
+        if (orbitVisible != attached) {
+            orbitVisible = attached
+            AccessibilityRuntime.updateOrbitVisible(attached)
+        }
+    }
 
     fun resolveApproval(approved: Boolean): Boolean = taskEngine.resolveApproval(approved)
 

@@ -1,5 +1,6 @@
 package com.anon.sky.device
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -8,10 +9,13 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.TextPaint
 import android.text.TextUtils
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -34,16 +38,20 @@ data class OrbitHudState(
 )
 
 /**
- * ORBIT floating overlay (accessibility overlay window):
- *  - draggable bubble with a four-item quick menu (opacity, microphone, stop, run)
+ * ORBIT floating overlay:
+ *  - draggable bubble that snaps to the left/right screen edge, with a four-item
+ *    quick menu (opacity, microphone, stop, run)
  *  - live task HUD (step, action, result, SES + DUR, and ONAYLA/REDDET during approval)
  *  - non-touchable target highlight frame drawn over the node being used
  *
- * The bubble starts hidden; the home screen ORBIT CORE button calls
- * [setBubbleVisible] through the accessibility service.
+ * All windows are added through the [AccessibilityService]'s own WindowManager with
+ * TYPE_ACCESSIBILITY_OVERLAY, so they work above every app (including WhatsApp) and
+ * keep working while ANON SKY is in the background. If an OEM blocks that window
+ * type and the user granted "Display over other apps", the code retries with
+ * TYPE_APPLICATION_OVERLAY. [lastError] holds the real failure reason.
  */
 internal class OrbitOverlay(
-    context: Context,
+    private val service: AccessibilityService,
     private val onMicToggle: () -> Unit,
     private val onStop: () -> Unit,
     private val onRun: () -> Unit,
@@ -51,24 +59,95 @@ internal class OrbitOverlay(
     private val onApprove: () -> Unit,
     private val onDeny: () -> Unit
 ) {
-    private val appContext = context.applicationContext
-    private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    /** A window backend: the context its views are built with, its WindowManager and window type. */
+    private data class OverlayBackend(val context: Context, val windowManager: WindowManager, val type: Int)
+
+    private val appContext = service.applicationContext
     private val prefs = appContext.getSharedPreferences("anon_sky_orbit", Context.MODE_PRIVATE)
+    private val appWindowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+    // Android 11+ (incl. Android 16): TYPE_ACCESSIBILITY_OVERLAY windows MUST be added through a
+    // window context created by the AccessibilityService. That context's WindowManager carries
+    // the real accessibility overlay token from the service connection; the plain service or
+    // application WindowManager has no token and addView() fails with BadTokenException.
+    // API 26-29: the service's own WindowManager is the documented path.
+    private val a11yBackend: OverlayBackend? = createA11yBackend()
+    private var activeBackend: OverlayBackend? = null
+    private var viewContext: Context = appContext
+    private val windowRecords = java.util.IdentityHashMap<View, OverlayBackend>()
+
+    private fun createA11yBackend(): OverlayBackend? {
+        val type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val windowContext = runCatching { service.createWindowContext(type, null) }.getOrNull()
+            val wm = windowContext?.let {
+                runCatching { it.getSystemService(Context.WINDOW_SERVICE) as WindowManager }.getOrNull()
+            }
+            if (windowContext != null && wm != null) return OverlayBackend(windowContext, wm, type)
+        }
+        val wm = runCatching { service.getSystemService(Context.WINDOW_SERVICE) as WindowManager }.getOrNull()
+        return wm?.let { OverlayBackend(service, it, type) }
+    }
+
+    private fun fallbackBackend(): OverlayBackend? =
+        if (canDrawOverlays()) {
+            OverlayBackend(appContext, appWindowManager, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        } else null
+
+    private fun candidateBackends(): List<OverlayBackend> {
+        val result = ArrayList<OverlayBackend>(2)
+        activeBackend?.let { result.add(it) }
+        a11yBackend?.let { backend -> if (result.none { it.type == backend.type }) result.add(backend) }
+        fallbackBackend()?.let { backend -> if (result.none { it.type == backend.type }) result.add(backend) }
+        return result
+    }
+
+    /** Builds a window with the active backend first (accessibility overlay, then app overlay). */
+    private fun <T> withBackend(block: (OverlayBackend) -> T?): T? {
+        for (backend in candidateBackends()) {
+            viewContext = backend.context
+            val result = block(backend)
+            if (result != null) {
+                activeBackend = backend
+                return result
+            }
+        }
+        viewContext = appContext
+        return null
+    }
+
+    private fun metricsWindowManager(): WindowManager =
+        activeBackend?.windowManager ?: a11yBackend?.windowManager ?: appWindowManager
+
+    private fun backendFor(view: View): OverlayBackend? = windowRecords[view] ?: activeBackend
+
+    private fun updateLayout(view: View) {
+        val backend = backendFor(view) ?: return
+        val params = view.layoutParams as? WindowManager.LayoutParams ?: return
+        runCatching { backend.windowManager.updateViewLayout(view, params) }
+    }
+
+    private fun removeWindow(view: View) {
+        val backend = windowRecords.remove(view) ?: activeBackend ?: a11yBackend
+        runCatching { backend?.windowManager?.removeView(view) }
+    }
     private val handler = Handler(Looper.getMainLooper())
     private val density = appContext.resources.displayMetrics.density
     private val buttonSize = dp(64)
-    private val menuWidth = dp(228)
-    private val menuHeight = dp(252)
+    private val menuWidth = dp(232)
     private var buttonView: TextView? = null
     private var menuView: View? = null
     private var menuOpen = false
     private var micEnabled = false
     private var opacity = prefs.getInt("opacity", 88).coerceIn(30, 100)
-    private var x = prefs.getInt("x", -1)
-    private var y = prefs.getInt("y", dp(180))
-    private var screenWidth = appContext.resources.displayMetrics.widthPixels
-    private var screenHeight = appContext.resources.displayMetrics.heightPixels
-    private var idleTask: Runnable? = null
+    private var x = prefs.getInt("x", Int.MIN_VALUE)
+    private var y = prefs.getInt("y", -1)
+    private var screenWidth = appContext.resources.displayMetrics.widthPixels.coerceAtLeast(1)
+    private var screenHeight = appContext.resources.displayMetrics.heightPixels.coerceAtLeast(1)
+
+    /** Real reason of the last failed window add; null after a successful show. */
+    var lastError: String? = null
+        private set
 
     private var hudView: View? = null
     private var hudDot: TextView? = null
@@ -78,7 +157,6 @@ internal class OrbitOverlay(
     private var hudRecent: TextView? = null
     private var hudApprovalRow: LinearLayout? = null
     private var hudApprovalText: TextView? = null
-    private var hudState: OrbitHudState? = null
 
     private var highlightView: TargetHighlightView? = null
     private var highlightHideTask: Runnable? = null
@@ -90,50 +168,80 @@ internal class OrbitOverlay(
         return if (resourceId > 0) appContext.resources.getDimensionPixelSize(resourceId) else dp(28)
     }
 
-    // ------------------------------------------------------------------
-    // Floating bubble visibility
-    // ------------------------------------------------------------------
-
-    fun setBubbleVisible(visible: Boolean) {
-        if (visible) showBubble() else hideBubble()
+    private fun refreshBounds() {
+        val bounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            metricsWindowManager().currentWindowMetrics.bounds
+        } else {
+            val metrics = appContext.resources.displayMetrics
+            Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        }
+        screenWidth = bounds.width().coerceAtLeast(1)
+        screenHeight = bounds.height().coerceAtLeast(1)
     }
 
-    private fun showBubble() {
-        if (buttonView != null) return
-        screenWidth = appContext.resources.displayMetrics.widthPixels
-        screenHeight = appContext.resources.displayMetrics.heightPixels
-        if (x < 0) x = screenWidth - buttonSize
-        x = x.coerceIn(-buttonSize / 2, screenWidth - buttonSize / 2)
-        y = y.coerceIn(dp(48), screenHeight - buttonSize - dp(80))
-        val button = TextView(appContext).apply {
-            text = "A"
-            textSize = 25f
-            gravity = Gravity.CENTER
-            setTextColor(0xFFBDE7FF.toInt())
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0xEE101722.toInt())
-                setStroke(dp(2), 0xFF398DCA.toInt())
+    private fun clampX(value: Int): Int = value.coerceIn(0, (screenWidth - buttonSize).coerceAtLeast(0))
+
+    private fun clampY(value: Int): Int {
+        val top = statusBarHeight() + dp(4)
+        val bottom = (screenHeight - buttonSize - dp(8)).coerceAtLeast(top)
+        return value.coerceIn(top, bottom)
+    }
+
+    private fun canDrawOverlays(): Boolean =
+        runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
+
+    // ------------------------------------------------------------------
+    // Floating bubble visibility and movement
+    // ------------------------------------------------------------------
+
+    /** True while the bubble window is attached. */
+    val isBubbleVisible: Boolean get() = buttonView != null
+
+    /** Adds or removes the bubble. Returns true only when the requested state is real. */
+    fun setBubbleVisible(visible: Boolean): Boolean =
+        if (visible) showBubble() else { hideBubble(); true }
+
+    private fun showBubble(): Boolean {
+        lastError = null
+        if (buttonView != null) return true
+        refreshBounds()
+        if (x < 0) x = (screenWidth - buttonSize - dp(8)).coerceAtLeast(0)
+        x = clampX(x)
+        y = clampY(if (y < 0) dp(180) else y)
+        val created = withBackend<TextView> { backend ->
+            val button = TextView(backend.context).apply {
+                text = "A"
+                textSize = 25f
+                gravity = Gravity.CENTER
+                setTextColor(0xFFBDE7FF.toInt())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xEE101722.toInt())
+                    setStroke(dp(2), 0xFF398DCA.toInt())
+                }
+                elevation = dp(12).toFloat()
+                alpha = opacity / 100f
+                contentDescription = "ANON SKY ORBIT"
+                setOnTouchListener(DragTouchListener())
+                setOnClickListener { toggleMenu() }
             }
-            elevation = dp(12).toFloat()
-            alpha = opacity / 100f
-            contentDescription = "ANON SKY ORBIT"
-            setOnTouchListener(DragTouchListener())
-            setOnClickListener {
-                if (!wasDragged) toggleMenu()
-            }
+            val params = buttonParams(backend.type)
+            params.x = x
+            params.y = y
+            if (addOverlay(button, params, backend)) button else null
         }
-        buttonView = button
-        runCatching { windowManager.addView(button, buttonParams()) }
-            .onFailure { buttonView = null; return }
-        scheduleIdle()
+        if (created == null) {
+            if (lastError.isNullOrBlank()) lastError = "Yüzen pencere eklenemedi."
+            return false
+        }
+        buttonView = created
+        created.alpha = opacity / 100f
+        return true
     }
 
     private fun hideBubble() {
         closeMenu()
-        idleTask?.let(handler::removeCallbacks)
-        idleTask = null
-        buttonView?.let { runCatching { windowManager.removeView(it) } }
+        buttonView?.let { view -> removeWindow(view) }
         buttonView = null
     }
 
@@ -141,6 +249,24 @@ internal class OrbitOverlay(
         hideBubble()
         updateHud(null)
         clearTarget()
+        handler.removeCallbacksAndMessages(null)
+        lastError = null
+    }
+
+    /** Re-clamps the bubble and HUD after rotation / screen size changes. */
+    fun onConfigurationChanged() {
+        val oldWidth = screenWidth
+        refreshBounds()
+        closeMenu()
+        val view = buttonView ?: return
+        val params = view.layoutParams as? WindowManager.LayoutParams ?: return
+        val wasOnLeft = x + buttonSize / 2 < oldWidth / 2
+        x = if (wasOnLeft) 0 else (screenWidth - buttonSize).coerceAtLeast(0)
+        y = clampY(y)
+        params.x = x
+        params.y = y
+        updateLayout(view)
+        prefs.edit().putInt("x", x).putInt("y", y).apply()
     }
 
     fun setMicEnabled(enabled: Boolean) {
@@ -151,7 +277,40 @@ internal class OrbitOverlay(
     fun applyOpacity(percent: Int) {
         opacity = percent.coerceIn(30, 100)
         prefs.edit().putInt("opacity", opacity).apply()
-        if (!menuOpen) buttonView?.alpha = opacity / 100f
+        buttonView?.alpha = opacity / 100f
+    }
+
+    // ------------------------------------------------------------------
+    // Window helpers
+    // ------------------------------------------------------------------
+
+    private fun overlayFlags(): Int =
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+
+    private fun buttonParams(type: Int) = WindowManager.LayoutParams(
+        buttonSize, buttonSize,
+        type,
+        overlayFlags(),
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+    }
+
+    /**
+     * Adds [view] with [backend]'s WindowManager. TYPE_ACCESSIBILITY_OVERLAY needs a window
+     * context from the AccessibilityService; TYPE_APPLICATION_OVERLAY (fallback) uses the app context.
+     */
+    private fun addOverlay(view: View, params: WindowManager.LayoutParams, backend: OverlayBackend): Boolean {
+        params.type = backend.type
+        return try {
+            backend.windowManager.addView(view, params)
+            windowRecords[view] = backend
+            true
+        } catch (error: Exception) {
+            lastError = "${error.javaClass.simpleName}: ${error.message.orEmpty().take(140)}"
+            Log.w(TAG, "Overlay window could not be added (type=${params.type})", error)
+            false
+        }
     }
 
     // ------------------------------------------------------------------
@@ -159,9 +318,8 @@ internal class OrbitOverlay(
     // ------------------------------------------------------------------
 
     fun updateHud(state: OrbitHudState?) {
-        hudState = state
         if (state == null) {
-            hudView?.let { runCatching { windowManager.removeView(it) } }
+            hudView?.let { removeWindow(it) }
             hudView = null
             hudDot = null
             hudTitle = null
@@ -176,13 +334,17 @@ internal class OrbitOverlay(
         renderHud(state)
     }
 
+    private fun hudWidth(): Int =
+        (screenWidth - dp(12)).coerceAtMost(dp(560)).coerceAtLeast(dp(240))
+
     private fun ensureHudView(): Boolean {
         if (hudView != null) return true
-        val outer = LinearLayout(appContext).apply {
+        refreshBounds()
+        val built = withBackend<View> { backend ->
+        val outer = LinearLayout(viewContext).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12), dp(4), dp(12), 0)
         }
-        val pill = LinearLayout(appContext).apply {
+        val pill = LinearLayout(viewContext).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(22).toFloat()
@@ -191,40 +353,41 @@ internal class OrbitOverlay(
             }
             elevation = dp(14).toFloat()
         }
-        val row = LinearLayout(appContext).apply {
+        val row = LinearLayout(viewContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(10), dp(8), dp(10))
         }
-        val dot = TextView(appContext).apply {
+        val dot = TextView(viewContext).apply {
             text = "●"
             textSize = 11f
             setTextColor(0xFF38B8FF.toInt())
         }
-        val texts = LinearLayout(appContext).apply {
+        val texts = LinearLayout(viewContext).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(9), 0, dp(8), 0)
         }
-        val title = TextView(appContext).apply {
+        val title = TextView(viewContext).apply {
             textSize = 10f
             setTextColor(0xFF83BFFF.toInt())
             setTypeface(typeface, Typeface.BOLD)
             letterSpacing = 0.08f
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
-        val detail = TextView(appContext).apply {
+        val detail = TextView(viewContext).apply {
             textSize = 13f
             setTextColor(0xFFF4F7FC.toInt())
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
-        val transcript = TextView(appContext).apply {
+        val transcript = TextView(viewContext).apply {
             textSize = 12f
             setTextColor(0xFF9DD4FF.toInt())
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
-        val recent = TextView(appContext).apply {
+        val recent = TextView(viewContext).apply {
             textSize = 11f
             setTextColor(0xFF9CB1CC.toInt())
             maxLines = 1
@@ -252,13 +415,13 @@ internal class OrbitOverlay(
         )
 
         // Approval row: visible only while a high-impact step waits for the user.
-        val approvalRow = LinearLayout(appContext).apply {
+        val approvalRow = LinearLayout(viewContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(8), dp(10))
             visibility = View.GONE
         }
-        val approvalText = TextView(appContext).apply {
+        val approvalText = TextView(viewContext).apply {
             textSize = 12f
             setTextColor(0xFFF4F7FC.toInt())
             maxLines = 2
@@ -285,29 +448,29 @@ internal class OrbitOverlay(
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            hudWidth(),
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            backend.type,
+            overlayFlags(),
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = 0
             y = statusBarHeight() + dp(4)
         }
-        val added = runCatching { windowManager.addView(outer, params) }.isSuccess
-        if (!added) return false
-        hudView = outer
-        hudDot = dot
-        hudTitle = title
-        hudDetail = detail
-        hudTranscript = transcript
-        hudRecent = recent
-        hudApprovalRow = approvalRow
-        hudApprovalText = approvalText
-        return true
+        if (!addOverlay(outer, params, backend)) null else {
+            hudView = outer
+            hudDot = dot
+            hudTitle = title
+            hudDetail = detail
+            hudTranscript = transcript
+            hudRecent = recent
+            hudApprovalRow = approvalRow
+            hudApprovalText = approvalText
+            outer
+        }
+        }
+        return built != null
     }
 
     private fun renderHud(state: OrbitHudState) {
@@ -344,7 +507,7 @@ internal class OrbitOverlay(
         danger: Boolean = false,
         success: Boolean = false,
         action: () -> Unit
-    ) = TextView(appContext).apply {
+    ) = TextView(viewContext).apply {
         text = label
         textSize = 11f
         setTextColor(
@@ -385,27 +548,24 @@ internal class OrbitOverlay(
 
     fun flashTarget(bounds: Rect, label: String) {
         if (bounds.width() <= 0 || bounds.height() <= 0) return
-        val active = highlightView ?: run {
-            val created = TargetHighlightView(appContext)
+        val active = highlightView ?: withBackend<TargetHighlightView> { backend ->
+            val created = TargetHighlightView(backend.context)
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                backend.type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
                 x = 0
                 y = 0
             }
-            val added = runCatching { windowManager.addView(created, params) }.isSuccess
-            if (!added) return
-            highlightView = created
-            created
-        }
+            if (addOverlay(created, params, backend)) created else null
+        } ?: return
+        highlightView = active
         highlightHideTask?.let(handler::removeCallbacks)
         val padded = Rect(bounds)
         padded.inset(-dp(4), -dp(4))
@@ -418,7 +578,7 @@ internal class OrbitOverlay(
     fun clearTarget() {
         highlightHideTask?.let(handler::removeCallbacks)
         highlightHideTask = null
-        highlightView?.let { runCatching { windowManager.removeView(it) } }
+        highlightView?.let { removeWindow(it) }
         highlightView = null
     }
 
@@ -476,28 +636,20 @@ internal class OrbitOverlay(
         }
     }
 
-    private fun buttonParams() = WindowManager.LayoutParams(
-        buttonSize, buttonSize,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-        PixelFormat.TRANSLUCENT
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        this@OrbitOverlay.x.let { x = it }
-        this@OrbitOverlay.y.let { y = it }
-    }
+    // ------------------------------------------------------------------
+    // Bubble menu (exactly four options)
+    // ------------------------------------------------------------------
 
     private fun toggleMenu() {
         if (menuOpen) closeMenu() else openMenu()
-        buttonView?.alpha = if (menuOpen) 1f else opacity / 100f
-        scheduleIdle()
     }
 
     /** The bubble menu has exactly four options: opacity, microphone, stop, run. */
     private fun openMenu() {
         if (menuOpen) return
-        val menu = LinearLayout(appContext).apply {
+        refreshBounds()
+        val created = withBackend<View> { backend ->
+        val menu = LinearLayout(viewContext).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
@@ -508,15 +660,15 @@ internal class OrbitOverlay(
             elevation = dp(16).toFloat()
         }
         menu.addView(menuAction("Saydamlık Ayarı"))
-        val slider = SeekBar(appContext).apply {
+        val slider = SeekBar(viewContext).apply {
             max = 70
             progress = opacity - 30
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
-                        opacity = progress + 30
+                        opacity = (progress + 30).coerceIn(30, 100)
                         prefs.edit().putInt("opacity", opacity).apply()
-                        buttonView?.alpha = if (menuOpen) 1f else opacity / 100f
+                        buttonView?.alpha = opacity / 100f
                     }
                 }
 
@@ -537,28 +689,30 @@ internal class OrbitOverlay(
             closeMenu()
             onRun()
         })
+        val top = statusBarHeight() + dp(4)
+        val estimatedHeight = dp(264)
         val params = WindowManager.LayoutParams(
-            menuWidth, menuHeight,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            menuWidth, WindowManager.LayoutParams.WRAP_CONTENT,
+            backend.type,
+            overlayFlags(),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            val showOnLeft = x > screenWidth / 2
-            val rawX = if (showOnLeft) x - menuWidth + buttonSize else x + buttonSize
+            val showOnLeft = x + buttonSize / 2 > screenWidth / 2
+            val rawX = if (showOnLeft) x - menuWidth + buttonSize else x
             this.x = rawX.coerceIn(0, (screenWidth - menuWidth).coerceAtLeast(0))
-            this.y = y.coerceIn(dp(8), (screenHeight - menuHeight - dp(8)).coerceAtLeast(dp(8)))
+            this.y = y.coerceIn(top, (screenHeight - estimatedHeight - dp(8)).coerceAtLeast(top))
         }
-        menuView = menu
-        runCatching { windowManager.addView(menu, params) }
-            .onFailure { menuView = null; return }
-        menuOpen = true
-        buttonView?.alpha = 1f
+        if (addOverlay(menu, params, backend)) menu else null
+        }
+        if (created != null) {
+            menuView = created
+            menuOpen = true
+        }
     }
 
     private fun menuAction(label: String, action: (() -> Unit)? = null) =
-        TextView(appContext).apply {
+        TextView(viewContext).apply {
             text = label
             textSize = 14f
             setTextColor(0xFFF1F6FC.toInt())
@@ -577,80 +731,72 @@ internal class OrbitOverlay(
     }
 
     private fun closeMenu() {
-        menuView?.let { runCatching { windowManager.removeView(it) } }
+        menuView?.let { removeWindow(it) }
         menuView = null
         menuOpen = false
-        buttonView?.alpha = opacity / 100f
     }
 
-    private fun scheduleIdle() {
-        idleTask?.let(handler::removeCallbacks)
-        val task = Runnable {
-            if (!menuOpen) {
-                buttonView?.alpha = (opacity / 100f * 0.62f).coerceAtLeast(0.25f)
-                val params = buttonView?.layoutParams as? WindowManager.LayoutParams
-                if (params != null) {
-                    val left = x < screenWidth / 2
-                    params.x = if (left) -buttonSize / 2 else screenWidth - buttonSize / 2
-                    x = params.x
-                    runCatching { windowManager.updateViewLayout(buttonView, params) }
-                    prefs.edit().putInt("x", x).putInt("y", y).apply()
-                }
-            }
-        }
-        idleTask = task
-        handler.postDelayed(task, 2800L)
-    }
-
-    private var wasDragged = false
     private inner class DragTouchListener : View.OnTouchListener {
-        private var downX = 0f
-        private var downY = 0f
+        private var downRawX = 0f
+        private var downRawY = 0f
         private var startX = 0
         private var startY = 0
+        private var dragging = false
+        private val touchSlop = dp(6).coerceAtLeast(1).toFloat()
+
         override fun onTouch(view: View, event: MotionEvent): Boolean {
-            when (event.action) {
+            val params = view.layoutParams as? WindowManager.LayoutParams ?: return false
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    wasDragged = false
-                    downX = event.rawX
-                    downY = event.rawY
+                    downRawX = event.rawX
+                    downRawY = event.rawY
                     startX = x
                     startY = y
+                    dragging = false
+                    view.isPressed = true
+                    refreshBounds()
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downX).toInt()
-                    val dy = (event.rawY - downY).toInt()
-                    if (abs(dx) > dp(5) || abs(dy) > dp(5)) wasDragged = true
-                    if (wasDragged) {
-                        x = (startX + dx).coerceIn(-buttonSize / 2, screenWidth - buttonSize / 2)
-                        y = (startY + dy).coerceIn(dp(8), screenHeight - buttonSize - dp(8))
-                        (view.layoutParams as? WindowManager.LayoutParams)?.let { params ->
-                            params.x = x
-                            params.y = y
-                            runCatching { windowManager.updateViewLayout(view, params) }
-                        }
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                        dragging = true
+                        if (menuOpen) closeMenu()
+                    }
+                    if (dragging) {
+                        refreshBounds()
+                        x = clampX(startX + dx.toInt())
+                        y = clampY(startY + dy.toInt())
+                        params.x = x
+                        params.y = y
+                        updateLayout(view)
                     }
                     return true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (wasDragged) {
-                        x = if (x + buttonSize / 2 < screenWidth / 2) 0 else screenWidth - buttonSize
-                        val params = view.layoutParams as? WindowManager.LayoutParams
-                        params?.let {
-                            it.x = x
-                            runCatching { windowManager.updateViewLayout(view, it) }
-                        }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.isPressed = false
+                    if (dragging) {
+                        refreshBounds()
+                        // Snap to the nearest screen edge so the bubble can dock on either side.
+                        val center = x + buttonSize / 2
+                        x = if (center < screenWidth / 2) 0 else (screenWidth - buttonSize).coerceAtLeast(0)
+                        y = clampY(y)
+                        params.x = x
+                        params.y = y
+                        updateLayout(view)
                         prefs.edit().putInt("x", x).putInt("y", y).apply()
-                        scheduleIdle()
-                    } else {
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                         view.performClick()
                     }
                     return true
                 }
-                MotionEvent.ACTION_CANCEL -> return true
             }
             return false
         }
+    }
+
+    private companion object {
+        const val TAG = "AnonSkyOverlay"
     }
 }

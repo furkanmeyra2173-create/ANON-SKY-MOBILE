@@ -14,9 +14,13 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
 import com.anon.sky.core.ActionResult
 import com.anon.sky.core.AgentSafetyPolicy
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.net.URLEncoder
 import kotlin.coroutines.resume
+import kotlin.math.min
 
 /** Internal clipboard mirror so paste works even when Android restricts background clipboard reads. */
 object SkyClipboard {
@@ -124,18 +128,107 @@ class UiActions(private val service: SkyAccessibilityService) {
         return swipe(direction)
     }
 
-    fun typeText(value: String): ActionResult {
+    /**
+     * Types into the focused non-sensitive field. Background mode sets the text at once;
+     * live mode inserts it in growing chunks with short pauses so the user sees the
+     * characters appear in the real app.
+     */
+    suspend fun typeText(
+        value: String,
+        live: Boolean = false,
+        onProgress: ((typed: Int, total: Int) -> Unit)? = null
+    ): ActionResult {
         val text = value.take(AgentSafetyPolicy.MAX_VALUE_LENGTH)
         if (text.isBlank()) return ActionResult(false, "Yazılacak metin boş.")
+        if (!live) {
+            val field = focusedEditable()
+            val node = field.node ?: return ActionResult(false, field.error ?: "Metin alanı bulunamadı.")
+            highlightField(node)
+            val ok = setNodeText(node, text)
+            return if (ok) ActionResult(true, "Metin giriş komutu gönderildi (${text.length} karakter).", uiChanged = true)
+            else ActionResult(false, "Metin alanı yazmayı kabul etmedi.")
+        }
+        return typeProgressively(text, onProgress, allowReplaceDifferent = true)
+    }
+
+    /** Types a prepared code artifact visibly into the focused editor field (live mode). */
+    suspend fun typeArtifact(
+        fileName: String,
+        code: String,
+        onProgress: ((typed: Int, total: Int) -> Unit)? = null
+    ): ActionResult {
+        if (code.isBlank()) return ActionResult(false, "Hazır kod dosyası boş: $fileName")
+        if (code.length > MAX_LIVE_CODE_CHARS) {
+            return ActionResult(false, "Kod canlı yazmak için çok uzun (${code.length} karakter, en fazla $MAX_LIVE_CODE_CHARS).")
+        }
+        return typeProgressively(code, onProgress, allowReplaceDifferent = false)
+    }
+
+    private suspend fun typeProgressively(
+        text: String,
+        onProgress: ((typed: Int, total: Int) -> Unit)?,
+        allowReplaceDifferent: Boolean
+    ): ActionResult {
         val field = focusedEditable()
-        val node = field.node ?: return ActionResult(false, field.error ?: "Metin alanı bulunamadı.")
-        highlightField(node)
+        var target = field.node ?: return ActionResult(false, field.error ?: "Metin alanı bulunamadı.")
+        highlightField(target)
+        val total = text.length
+        val current = target.text?.toString().orEmpty()
+        if (current == text) {
+            onProgress?.invoke(total, total)
+            return ActionResult(true, "Metin zaten alanda yazılı ($total karakter).", uiChanged = true)
+        }
+        // Web tabanlı editörlerin (Ace, CodeMirror) odaklı gizli textarea alanı boşken "\n"
+        // tutabilir. Yalnızca boşluktan oluşan içerik "boş alan" sayılır; gerçek içerik korunur.
+        val effectiveCurrent = if (current.isBlank()) "" else current
+        val continuesCurrent = effectiveCurrent.isNotEmpty() && text.startsWith(effectiveCurrent)
+        if (!allowReplaceDifferent && effectiveCurrent.isNotEmpty() && !continuesCurrent) {
+            return ActionResult(
+                false,
+                "Odaklı alanda farklı içerik var. Önce CLEAR_TEXT ile temizle, sonra TYPE_ARTIFACT komutunu tekrar kullan."
+            )
+        }
+        var typed = if (continuesCurrent) effectiveCurrent.length else 0
+        val chunk = (total / TARGET_TYPING_STEPS).coerceIn(1, MAX_TYPING_CHUNK)
+        var updates = 0
+        onProgress?.invoke(typed, total)
+        while (typed < total) {
+            currentCoroutineContext().ensureActive()
+            var end = min(total, typed + chunk)
+            if (end < total && Character.isHighSurrogate(text[end - 1])) end = min(total, end + 1)
+            val prefix = text.substring(0, end)
+            var ok = setNodeText(target, prefix)
+            if (!ok) {
+                // Some editors recreate their input node on every text change; find it again.
+                val refreshed = focusedEditable().node
+                if (refreshed != null && setNodeText(refreshed, prefix)) {
+                    target = refreshed
+                    ok = true
+                }
+            }
+            if (!ok) {
+                return ActionResult(
+                    false,
+                    "Editör canlı yazmayı kabul etmedi (ACTION_SET_TEXT reddedildi). Alanın odakta ve düzenlenebilir olduğundan emin ol."
+                )
+            }
+            typed = end
+            updates++
+            onProgress?.invoke(typed, total)
+            if (typed < total) delay(TYPING_CHUNK_DELAY_MS)
+        }
+        return ActionResult(
+            true,
+            "Canlı yazıldı: $total karakter, $updates adımda ekranda görünür şekilde alana girildi.",
+            uiChanged = true
+        )
+    }
+
+    private fun setNodeText(node: AccessibilityNodeInfo, text: String): Boolean {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        return if (ok) ActionResult(true, "Metin giriş komutu gönderildi (${text.length} karakter).", uiChanged = true)
-        else ActionResult(false, "Metin alanı yazmayı kabul etmedi.")
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun clearText(): ActionResult {
@@ -236,6 +329,23 @@ class UiActions(private val service: SkyAccessibilityService) {
             ActionResult(false, "'$chosenLabel' uygulaması açılamadı: ${error.message?.take(80)}")
         }
     }
+
+    /** Launchable apps as (label, package); likely editors, file managers, browsers and terminals first. */
+    fun installedApps(): List<Pair<String, String>> = runCatching {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = service.packageManager.queryIntentActivities(launcher, 0).asSequence()
+            .filter { it.activityInfo.packageName != service.packageName }
+            .map { it.loadLabel(service.packageManager).toString().trim() to it.activityInfo.packageName }
+            .filter { it.first.isNotBlank() }
+            .distinctBy { it.second }
+            .toList()
+        apps.sortedWith(
+            compareByDescending<Pair<String, String>> { (label, pkg) ->
+                val key = (label + " " + pkg).lowercase()
+                RELEVANT_APP_HINTS.any { key.contains(it) }
+            }.thenBy { it.first.lowercase() }
+        )
+    }.getOrDefault(emptyList())
 
     fun openUrl(target: String): ActionResult {
         val raw = target.trim()
@@ -457,5 +567,16 @@ class UiActions(private val service: SkyAccessibilityService) {
     private companion object {
         const val MAX_MATCH_NODES = 400
         const val MAX_MATCHES = 12
+        const val TARGET_TYPING_STEPS = 45
+        const val MAX_TYPING_CHUNK = 1400
+        const val TYPING_CHUNK_DELAY_MS = 35L
+        const val MAX_LIVE_CODE_CHARS = 120_000
+
+        val RELEVANT_APP_HINTS = listOf(
+            "code", "edit", "kod", "file", "dosya", "explorer", "manager", "yönetici",
+            "browser", "chrome", "tarayıcı", "firefox", "terminal", "termux", "github",
+            "acode", "spck", "treb", "squircle", "solid", "cx ", "x-plore", "total commander",
+            "notepad", "kodex", "studio", "python", "play store", "market"
+        )
     }
 }
