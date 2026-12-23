@@ -1,13 +1,12 @@
-package com.anon.sky
+package com.anon.sky.core
 
 import android.content.Context
 import org.json.JSONArray
 
-/**
- * Small bounded local history store. Entries stay on-device and are never uploaded.
- */
+/** Bounded on-device task history. Entries never leave the phone. */
 class TaskHistoryStore(context: Context) {
-    private val preferences = context.getSharedPreferences("anon_sky_task_history", Context.MODE_PRIVATE)
+    private val preferences = context.applicationContext
+        .getSharedPreferences("anon_sky_history", Context.MODE_PRIVATE)
 
     @Synchronized
     fun readAll(): List<String> {
@@ -23,21 +22,26 @@ class TaskHistoryStore(context: Context) {
     }
 
     @Synchronized
-    fun replace(entries: List<String>) {
-        val array = JSONArray()
-        entries.takeLast(MAX_ENTRIES).forEach(array::put)
-        preferences.edit().putString(KEY_ENTRIES, array.toString()).apply()
-    }
-
-    @Synchronized
     fun append(entry: String) {
         if (entry.isBlank()) return
         replace(readAll() + entry.take(MAX_ENTRY_LENGTH))
     }
 
-    companion object {
-        private const val KEY_ENTRIES = "entries"
-        private const val MAX_ENTRIES = 100
-        private const val MAX_ENTRY_LENGTH = 1600
+    @Synchronized
+    fun clear() {
+        preferences.edit().remove(KEY_ENTRIES).apply()
+    }
+
+    @Synchronized
+    private fun replace(entries: List<String>) {
+        val array = JSONArray()
+        entries.takeLast(MAX_ENTRIES).forEach(array::put)
+        preferences.edit().putString(KEY_ENTRIES, array.toString()).apply()
+    }
+
+    private companion object {
+        const val KEY_ENTRIES = "entries"
+        const val MAX_ENTRIES = 120
+        const val MAX_ENTRY_LENGTH = 1600
     }
 }

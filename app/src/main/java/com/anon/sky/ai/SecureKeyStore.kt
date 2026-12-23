@@ -1,5 +1,6 @@
-package com.anon.sky.agent
+package com.anon.sky.ai
 
+import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -11,27 +12,27 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * API keys are encrypted at rest with an AES-256 key held by Android Keystore.
- * Plaintext exists only briefly in app memory while a request is being prepared.
+ * Secrets (AI provider keys, optional GitHub token) are encrypted at rest with
+ * an AES-256 key held by Android Keystore. Plaintext exists only in memory.
  */
-class ProviderKeyStore(private val context: android.content.Context) {
-    private val prefs = context.getSharedPreferences("anon_sky_provider_keys", android.content.Context.MODE_PRIVATE)
-    private val keyAlias = "anon_sky_byok_aes_key"
+class SecureKeyStore(context: Context) {
+    private val prefs = context.applicationContext
+        .getSharedPreferences("anon_sky_secrets", Context.MODE_PRIVATE)
 
     @Synchronized
-    fun save(provider: AIProvider, apiKey: String) {
-        require(apiKey.isNotBlank()) { "API key cannot be empty." }
+    fun save(slot: String, secret: String) {
+        require(secret.isNotBlank()) { "Anahtar boş olamaz." }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-        val encrypted = cipher.doFinal(apiKey.trim().toByteArray(StandardCharsets.UTF_8))
+        val encrypted = cipher.doFinal(secret.trim().toByteArray(StandardCharsets.UTF_8))
         val packed = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
             Base64.encodeToString(encrypted, Base64.NO_WRAP)
-        check(prefs.edit().putString(provider.name, packed).commit()) { "Could not save API key." }
+        check(prefs.edit().putString(slot, packed).commit()) { "Anahtar kaydedilemedi." }
     }
 
     @Synchronized
-    fun get(provider: AIProvider): String? {
-        val packed = prefs.getString(provider.name, null) ?: return null
+    fun get(slot: String): String? {
+        val packed = prefs.getString(slot, null) ?: return null
         return try {
             val parts = packed.split(":", limit = 2)
             require(parts.size == 2)
@@ -45,20 +46,20 @@ class ProviderKeyStore(private val context: android.content.Context) {
         }
     }
 
-    fun hasKey(provider: AIProvider): Boolean = get(provider) != null
+    fun has(slot: String): Boolean = get(slot) != null
 
     @Synchronized
-    fun delete(provider: AIProvider) {
-        prefs.edit().remove(provider.name).apply()
+    fun delete(slot: String) {
+        prefs.edit().remove(slot).apply()
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getKey(keyAlias, null) as? SecretKey)?.let { return it }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
-                keyAlias,
+                KEY_ALIAS,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -72,5 +73,7 @@ class ProviderKeyStore(private val context: android.content.Context) {
 
     companion object {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val KEY_ALIAS = "anon_sky_byok_aes_key"
+        const val GITHUB_TOKEN_SLOT = "GITHUB_TOKEN"
     }
 }

@@ -1,8 +1,31 @@
-<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- ORBIT floating bubble: the primary window type is TYPE_ACCESSIBILITY_OVERLAY
+         (owned by the accessibility service, no extra permission needed).
+         SYSTEM_ALERT_WINDOW is the fallback window type for OEMs that block
+         accessibility overlays; if it is missing the app sends the user to its setting. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- Shared storage: Android 11+ (API 30+) uses the special "All files access"
+         permission granted in system settings. Android/data and Android/obb remain
+         protected by the OS and are also blocked by the app. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <!-- Android 10 and older only. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
 
     <queries>
         <intent>
@@ -14,8 +37,9 @@
     <application
         android:allowBackup="false"
         android:label="ANON SKY"
+        android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/SkyAppTheme">
 
         <activity
             android:name=".MainActivity"
@@ -27,7 +51,7 @@
         </activity>
 
         <service
-            android:name=".control.accessibility.SkyAccessibilityService"
+            android:name=".device.SkyAccessibilityService"
             android:exported="true"
             android:label="ANON SKY kontrol servisi"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -38,5 +62,10 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/sky_accessibility_service" />
         </service>
+
+        <service
+            android:name=".device.ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

@@ -1,81 +1,82 @@
-# ANON SKY Mobile
+# ANON SKY Mobile — Full AI Computer Use
 
-**ANON SKY — ORBIT CORE** is a native Android, voice-first AI control center.
+Android üzerinde çalışan otonom AI ajanı: ekranı okur, dokunur, uygulama açar/kapatır, dosya yönetir, kod üretir, tarayıcıda test eder, GitHub'a gönderir.
 
-## Current milestone: Live task loop + runnable HTML Code Mode (v0.13.0)
+Sürüm: **1.3.0** (versionCode 24) — V3.0 şartnamesi uyumu: monokrom tasarım, yazılı-only yanıt, kalıcı mikrofon oturumu, sohbet arayüzü, açık durum makineleri.
 
-- Adds a dedicated Code tab powered by the selected Gemini, OpenAI or Grok BYOK provider.
-- Users choose a project folder through Android's Storage Access Framework; access is scoped to that folder and persisted by Android.
-- Lists root-level files, reads a selected source file as optional AI context, and generates a complete source-file proposal.
-- Generated code is shown in a preview and saved as a new file; existing files are never overwritten.
-- Saved HTML files can be opened in an external browser from Code Mode.
-- The AccessibilityService voice path now uses a bounded observe → plan one action → execute → inspect again loop, with a 12-turn limit and cancellation from ORBIT Stop.
-- Screen observations include visible accessibility labels and safe editable-field metadata; editable contents and password fields are not read.
-- For recognized language-specific coding requests (including HTML), the Coding Agent prepares the source artifact first; the visual task loop can then navigate a third-party editor/file manager and progressively enter the prepared filename or code into the focused non-sensitive field.
-- The task loop can open apps, inspect visible controls, tap matched controls, enter requested content into the focused non-sensitive field, scroll and wait.
-- Destructive/external/financial/security actions and credential fields remain blocked by local checks.
-- This is not pixel-level computer vision: graphics-only controls, custom canvases, inaccessible app surfaces, and some file-manager/editor dialogs may not expose usable accessibility nodes. It is not guaranteed to operate every third-party app.
+## Mimari
 
-## Existing platform: BYOK multi-provider AI core
+- `core/` — modeller, açık durum makineleri (`TaskPhase`, `MicrophoneState`), güvenlik politikası (onay kuralları, hassas alan engelleri), görev geçmişi, cihaz içi sohbet deposu (`ConversationStore`)
+- `ai/` — Gemini / OpenAI / Grok istemcisi, Android Keystore ile şifreli anahtar deposu, GitHub REST istemcisi
+- `files/` — birleşik depolama motoru (ortak depolama + kalıcı SAF klasörleri), sürüm yedekleme/geri alma, yerel önizleme sunucusu
+- `device/` — TaskEngine (otonom döngü), ScreenReader, UiActions, OrbitOverlay, AccessibilityService, RootEngine, ScreenCaptureService, ScreenshotOcr (ML Kit), ScreenFrameProvider
+- `ui/` — ORBIT CORE ana ekranı ve 5 panel: Ayarlar, AI Ayarları, Bağlantılar, Görev Geçmişi, Sistem İzinleri
+- `voice/` — çoklu dil konuşma tanıma ve görevden bağımsız kalıcı mikrofon oturumu (`MicrophoneSession`). Sesli yanıt (TTS) yoktur.
 
-- Native Kotlin + Jetpack Compose control-center UI.
-- Multilingual speech capture and text-to-speech using Android speech services.
-- Three user-selectable AI providers: Gemini, OpenAI and Grok.
-- Each provider has its own API key slot; users can save, test, replace or delete keys and switch providers at any time.
-- API keys are encrypted at rest using AES-GCM with an Android Keystore key.
-- Provider requests are sent directly from the device to the selected provider; no developer-owned AI key or backend is required.
-- Structured task proposals pass through local safety validation. A clearly requested voice task can run ordinary reversible actions through the separate bounded AccessibilityService task loop.
-- Root capability probe and user-enabled AccessibilityService foundation.
-- GitHub Actions debug APK build.
+## Ana ekran
 
-## Configure an AI provider
+- Üstte logo ve gerçek servis durumu.
+- Tasarım sistemi yalnızca siyah, beyaz ve gridir: zemin `#050505`, paneller `#111111`, kartlar `#191919`, ikincil yüzeyler `#222222`, kenarlıklar `#333333`, birincil metin `#FFFFFF`, ikincil metin `#A0A0A0`, pasif öğeler `#666666`.
+- Ortada tek yuvarlak **ORBIT CORE** düğmesi: yüzen ORBIT balonunu açar/kapatır (AKTİF beyaz halka / PASİF gri). Durum servisten ve gerçek katman penceresinden okunur.
+- **Sohbet arayüzü:** kullanıcı mesajları sağda, ANON SKY yanıtları solda; çalışan görevin gerçek canlı durumu akan bir yanıt balonunda görünür (`Ekranı inceliyorum…`, `Uyguluyorum: …`), görev bitince nihai yazılı yanıt balona dönüşür. Sohbet cihazda saklanır (en fazla 200 mesaj); Ayarlar → "Sohbeti Temizle" ile silinir.
+- Numarlı adım planı, kalıcı görev paneli veya ilerleme listesi gösterilmez; adım ayrıntıları yalnızca Görev Geçmişi ekranındadır.
+- Mikrofon düğmesi kalıcı mikrofon oturumunu açar/kapatır ve gerçek durumu gösterir (Kapalı, Başlatılıyor, Dinliyor, Kesildi, Hata).
+- Altta 5 menü: Ayarlar, AI Ayarları, Bağlantılar, Görev Geçmişi, Sistem İzinleri.
+- Kodlama sekmesi yoktur; kodlama ajanın otonom yeteneğinin parçasıdır.
 
-Open **Settings → AI Provider Settings**, select Gemini, OpenAI or Grok, enter that provider's API key, save it, and run the connection test. The active provider is used for subsequent voice requests. Each provider key is stored separately on the device.
+## Yazılı yanıt, mikrofon oturumu ve durumlar
 
-Provider credentials and usage are managed by the user:
-- Gemini: https://aistudio.google.com/api-keys
-- OpenAI: https://platform.openai.com/api-keys
-- Grok: https://console.x.ai/
+- **Yalnızca yazılı yanıt:** Uygulama TTS kullanmaz, yanıtları sesli okumaz. Durum ve hatalar sohbete yazı olarak düşer.
+- **Kalıcı mikrofon oturumu:** `MicrophoneSession` görev motorundan ayrıdır. Kullanıcı mikrofonu açınca oturum sürekli dinler: her komuttan veya sessizlik zaman aşımından sonra kendiliğinden yeniden dinlemeye başlar. Görevin tamamlanması, hata vermesi, duraklatılması veya Durdur'a basılması mikrofonu kapatmaz. Oturum yalnızca kullanıcı kapatınca, izin kaldırılınca (Hata) ya da art arda 4 gerçek hatada (Kesildi; Çalıştır ile yeniden denenir) durur.
+- Görev çalışırken yeni bir komut gelirse yok sayılmaz: mevcut görev yeni komutla yönlendirilir ve sohbette "Tamam, yönü değiştiriyorum." denir. Onay beklenirken "onayla"/"reddet", çalışırken "dur"/"duraklat"/"devam et" sözcükleri yönetim komutlarıdır.
+- **Açık durumlar:** Görev: `IDLE, UNDERSTANDING, PLANNING, EXECUTING, VERIFYING, PAUSED, COMPLETED, FAILED, CANCELLED`. Mikrofon: `OFF, REQUESTING_PERMISSION, STARTING, LISTENING, INTERRUPTED, ERROR`. İki makine birbirini tetiklemez.
 
-API usage is billed or quota-limited by the provider under the user's own account. A ChatGPT subscription does not include OpenAI API usage credits. Users should set provider-side spending limits where available and monitor usage.
+## ORBIT yüzen düğme
 
-## Key security
+- Erişilebilirlik servisinin kendi `WindowManager`'ı ile `TYPE_ACCESSIBILITY_OVERLAY` katmanı olarak eklenir; diğer uygulamaların (ör. WhatsApp) üzerinde görünür ve uygulama arka plandayken servis çalışmaya devam eder.
+- Üretici bu katman türünü engellerse ve "Diğer uygulamaların üzerinde göster" izni verilmişse `TYPE_APPLICATION_OVERLAY` denenir. Eklenemezse ana ekran AKTİF göstermez; gerçek hata nedenini gösterip Sistem İzinleri ekranına yönlendirir.
+- Parmakla serbestçe taşınır, bırakılınca en yakın ekran kenarına tutunur; konum ve saydamlık kaydedilir. Servis kapatılınca `onUnbind`/`onDestroy` düğmeyi kaldırır.
+- Menüsünde yalnızca dört seçenek vardır: Saydamlık Ayarı, Mikrofon Aç/Kapat, Durdur, Çalıştır.
 
-- Keys are not hard-coded into the APK, source code, GitHub repository, or a shared backend.
-- Keys are encrypted at rest with Android Keystore AES-GCM.
-- The app must decrypt a key in memory to make an API request. A compromised or rooted device, malicious accessibility service, runtime instrumentation, or modified app can potentially expose a key. BYOK reduces developer costs but cannot make a client-side secret perfectly unextractable.
-- Users can delete or rotate a key at any time.
-- Never ask users to send their API keys to support or paste them into public issue trackers.
+Görev sırasında üstte HUD görünür: doğal durum metni, SES/DUR; yüksek etkili adımlarda ONAYLA/REDDET. Numarlı adım gösterilmez.
+- Balon simgesi düz harf değil, özgün ANON SKY işaretidir: eğik yörünge, hilal gövde, yörüngedeki gezegen ve yıldız noktası. Aktif durumda beyaz, pasif durumda gri çizilir; menüde mikrofının gerçek durumu (AÇIK / KAPALI / KESİLDİ / HATA) küçük etiketle görünür.
 
-## Security and execution boundaries
+## Depolama erişimi
 
-- The reasoning engine produces a proposal; it does not execute device actions.
-- The accepted action vocabulary is allowlisted and bounded to six steps.
-- The app locally overrides model risk labels. Explicit task-scoped voice requests authorize ordinary reversible navigation and focused non-sensitive text entry; destructive or high-impact actions are not authorized.
-- Unknown action types are rejected.
-- The model must not plan bypasses of Android security, parental controls, authentication, payment safeguards, or access restrictions.
-- Root checks run only after the user taps the diagnostic action.
-- Accessibility access must be enabled manually by the device owner in Android Settings.
+- **Ortak depolama:** Android 11+ (API 30+) için `MANAGE_EXTERNAL_STORAGE` ("Kullanılabilir tüm dosyalar") özel uygulama erişimi kullanılır. Documents, Download, Pictures, Movies, Music, DCIM ve diğer ortak klasörlerde dosya oluşturma, okuma, düzenleme, kopyalama, taşıma, yeniden adlandırma, ZIP çıkarma ve silme yapılır. Android 10 ve altında `READ/WRITE_EXTERNAL_STORAGE` (+ `requestLegacyExternalStorage`) kullanılır.
+- **Kalıcı SAF klasörleri:** Kullanıcı Bağlantılar ekranından birden fazla klasör ekleyebilir; `takePersistableUriPermission` ile erişim cihaz yeniden başlasa da kalır. Her klasör bir kök takma adıyla adreslenir (ör. `Proje/src/main.kt`).
+- Yollar ortak depolama köküne göredir (ör. `Documents/proje/index.html`, `Download/rapor.txt`); `/storage/emulated/0/...` biçimi otomatik normalize edilir.
+- `Android/data`, `Android/obb` ve `Android/sandbox` korumalı uygulama verileridir; motor bu yolları reddeder.
+- Dosya yöneticileri (Google Files, Mi Dosya Yöneticisi, Solid Explorer, CX File Explorer, Total Commander, X-plore ve diğer uyumlu uygulamalar) sabit kodlanmaz; `OPEN_APP` + erişilebilirlik ile ekrandaki etiketler üzerinden genel olarak kullanılır. ZArchiver gerekmez.
+- Not: Google Play, `MANAGE_EXTERNAL_STORAGE` iznini yalnızca belirli uygulama türlerine izin verir. Doğrudan kurulan APK'da izni kullanıcı sistem ayarından verir.
 
-## Build
+## Ajan eylemleri
 
-GitHub Actions builds a debug APK on pushes to `main` and on pull requests.
+- UI: OPEN_APP, CLOSE_APP, TAP, LONG_PRESS, DOUBLE_TAP, DRAG, SWIPE, SCROLL, TYPE_TEXT, TYPE_ARTIFACT, CLEAR_TEXT, COPY_TEXT, PASTE_TEXT, BACK, HOME, RECENTS, OPEN_URL, OPEN_SETTINGS, RUN_COMMAND, WAIT, INSPECT_SCREEN
+- Dosya: LIST_FILES, READ_FILE, WRITE_FILE, RESTORE_FILE, CREATE_FOLDER, RENAME_PATH, DELETE_PATH, COPY_PATH, MOVE_PATH, EXTRACT_ZIP, OPEN_PREVIEW
+- GitHub: GITHUB_REPOS, GITHUB_READ, GITHUB_PUSH, GITHUB_BRANCH, GITHUB_PR, GITHUB_ACTIONS
 
-To build locally with JDK 17 and Gradle 8.13:
+## Çalışma döngüsü ve canlı mod
+
+Her görev **GÖZLE → ANLA → PLANLA → UYGULA → DOĞRULA** döngüsüyle ilerler: erişilebilirlik ağacı (isteğe bağlı ekran karesi + OCR) okunur, AI tek bir eylem seçer, eylem gerçek servislerle uygulanır, ekran yeniden okunarak sonuç doğrulanır.
+
+- **Arka plan modu (varsayılan):** `WRITE_FILE`, `READ_FILE`, `OPEN_PREVIEW` ile dosyalar doğrudan depolamaya yazılır ve tarayıcıda test edilir.
+- **Canlı mod:** Görev "canlı", "ekranda", "görünür", "editörü aç", "izle" gibi ifadeler içeriyorsa açılır. Ajan gerçek uygulamalarla çalışır: kod editörünü açmak için `OPEN_APP`, dosyayı açmak için `TAP`/`TYPE_TEXT`, kodu ekranda parça parça yazmak için `TYPE_ARTIFACT` (hazır kodu odaklı editör alanına 35 ms aralıklarla, büyüyen parçalar hâlinde yazar), editörün kendi kaydet düğmesi, ardından `READ_FILE` ile doğrulama, web projeleri için `OPEN_PREVIEW` ile tarayıcıda çalıştırma ve hatayı düzeltip yeniden deneme.
+- Canlı modda `WRITE_FILE`, `CREATE_FOLDER` ve `RUN_COMMAND` motor tarafından engellenir; böylece iş görünür uygulama akışından kaçamaz. Python/Kotlin/C++ gibi diller için cihazda terminal/IDE/derleyici uygulaması varsa görünür şekilde çalıştırılır; yoksa kod kaydedilir ve çalıştırılamadığı açıkça söylenir.
+
+## Gerçek sınırlar
+
+- Root yoksa: force-stop, kabuk komutları, key event enjeksiyonu ve sistem dosyaları erişilemez. `CLOSE_APP` son uygulamalar kartını kaydırmayı dener; `RUN_COMMAND` açıkça "root yok" hatası verir.
+- Canlı modda kod editörü, tarayıcı ve (gerekirse) terminal uygulamasının cihazda kurulu olması gerekir. Editör uygulaması `ACTION_SET_TEXT` desteklemiyorsa yazma başarısız olur ve ajan bunu raporlar.
+- Cihazda derleyici yoksa (Termux vb. kurulu değilse) Kotlin/C++ projeleri telefonda derlenemez; kaynak kod editörde yazılır, kaydedilir, GitHub'a gönderilebilir.
+- Ekran görüntüsü analizi isteğe bağlıdır ve kullanıcı izni ister. OCR cihaz içinde çalışır (ML Kit'in Play Hizmetleri ince istemcisi; model APK'ya gömülü değildir, Play Hizmetleri yoksa OCR atlanır). Gemini/OpenAI görsel kareyi de görür, Grok yalnızca OCR metnini kullanır.
+- Şifre alanları okunmaz/yazılmaz. Ödeme, gönderme, silme, GitHub yazma ve root komutları kullanıcı onayı ister.
+- API anahtarları ve GitHub token'ı Android Keystore ile şifrelenir; kaynak koda yazılmaz.
+
+## Derleme
 
 ```bash
-gradle --no-daemon :app:assembleDebug
+./gradlew :app:assembleDebug
 ```
 
-Output: `app/build/outputs/apk/debug/app-debug.apk`
-
-## Next milestones
-
-1. Build and verify all three provider integrations against real API accounts.
-2. Add model selection and provider-specific model discovery.
-3. Add a confirmation screen and a typed action-execution interface.
-4. Implement scoped Android actions through AccessibilityService and Root adapters.
-5. Add post-action verification, cancellation, timeout, and recovery.
-6. Add task history and privacy controls.
-
-This is an active development build. The bounded live task loop is an early automation engine, not unrestricted control of every Android app. Generated native projects, full multi-file scaffolding, pixel-based vision, build/test execution on-device, diff-based editing, and automatic recovery remain future milestones.
+APK: `app/build/outputs/apk/debug/app-debug.apk`
