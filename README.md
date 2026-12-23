@@ -2,23 +2,34 @@
 
 Android üzerinde çalışan otonom AI ajanı: ekranı okur, dokunur, uygulama açar/kapatır, dosya yönetir, kod üretir, tarayıcıda test eder, GitHub'a gönderir.
 
-Sürüm: **1.2.0** (versionCode 23)
+Sürüm: **1.3.0** (versionCode 24) — V3.0 şartnamesi uyumu: monokrom tasarım, yazılı-only yanıt, kalıcı mikrofon oturumu, sohbet arayüzü, açık durum makineleri.
 
 ## Mimari
 
-- `core/` — modeller, güvenlik politikası (onay kuralları, hassas alan engelleri), görev geçmişi
+- `core/` — modeller, açık durum makineleri (`TaskPhase`, `MicrophoneState`), güvenlik politikası (onay kuralları, hassas alan engelleri), görev geçmişi, cihaz içi sohbet deposu (`ConversationStore`)
 - `ai/` — Gemini / OpenAI / Grok istemcisi, Android Keystore ile şifreli anahtar deposu, GitHub REST istemcisi
 - `files/` — birleşik depolama motoru (ortak depolama + kalıcı SAF klasörleri), sürüm yedekleme/geri alma, yerel önizleme sunucusu
 - `device/` — TaskEngine (otonom döngü), ScreenReader, UiActions, OrbitOverlay, AccessibilityService, RootEngine, ScreenCaptureService, ScreenshotOcr (ML Kit), ScreenFrameProvider
 - `ui/` — ORBIT CORE ana ekranı ve 5 panel: Ayarlar, AI Ayarları, Bağlantılar, Görev Geçmişi, Sistem İzinleri
-- `voice/` — çoklu dil konuşma tanıma ve TTS yanıt
+- `voice/` — çoklu dil konuşma tanıma ve görevden bağımsız kalıcı mikrofon oturumu (`MicrophoneSession`). Sesli yanıt (TTS) yoktur.
 
 ## Ana ekran
 
 - Üstte logo ve gerçek servis durumu.
-- Ortada tek yuvarlak **ORBIT CORE** düğmesi: yüzen ORBIT balonunu açar/kapatır (AKTİF mavi / PASİF gri). Durum servisten ve gerçek katman penceresinden okunur.
+- Tasarım sistemi yalnızca siyah, beyaz ve gridir: zemin `#050505`, paneller `#111111`, kartlar `#191919`, ikincil yüzeyler `#222222`, kenarlıklar `#333333`, birincil metin `#FFFFFF`, ikincil metin `#A0A0A0`, pasif öğeler `#666666`.
+- Ortada tek yuvarlak **ORBIT CORE** düğmesi: yüzen ORBIT balonunu açar/kapatır (AKTİF beyaz halka / PASİF gri). Durum servisten ve gerçek katman penceresinden okunur.
+- **Sohbet arayüzü:** kullanıcı mesajları sağda, ANON SKY yanıtları solda; çalışan görevin gerçek canlı durumu akan bir yanıt balonunda görünür (`Ekranı inceliyorum…`, `Uyguluyorum: …`), görev bitince nihai yazılı yanıt balona dönüşür. Sohbet cihazda saklanır (en fazla 200 mesaj); Ayarlar → "Sohbeti Temizle" ile silinir.
+- Numarlı adım planı, kalıcı görev paneli veya ilerleme listesi gösterilmez; adım ayrıntıları yalnızca Görev Geçmişi ekranındadır.
+- Mikrofon düğmesi kalıcı mikrofon oturumunu açar/kapatır ve gerçek durumu gösterir (Kapalı, Başlatılıyor, Dinliyor, Kesildi, Hata).
 - Altta 5 menü: Ayarlar, AI Ayarları, Bağlantılar, Görev Geçmişi, Sistem İzinleri.
 - Kodlama sekmesi yoktur; kodlama ajanın otonom yeteneğinin parçasıdır.
+
+## Yazılı yanıt, mikrofon oturumu ve durumlar
+
+- **Yalnızca yazılı yanıt:** Uygulama TTS kullanmaz, yanıtları sesli okumaz. Durum ve hatalar sohbete yazı olarak düşer.
+- **Kalıcı mikrofon oturumu:** `MicrophoneSession` görev motorundan ayrıdır. Kullanıcı mikrofonu açınca oturum sürekli dinler: her komuttan veya sessizlik zaman aşımından sonra kendiliğinden yeniden dinlemeye başlar. Görevin tamamlanması, hata vermesi, duraklatılması veya Durdur'a basılması mikrofonu kapatmaz. Oturum yalnızca kullanıcı kapatınca, izin kaldırılınca (Hata) ya da art arda 4 gerçek hatada (Kesildi; Çalıştır ile yeniden denenir) durur.
+- Görev çalışırken yeni bir komut gelirse yok sayılmaz: mevcut görev yeni komutla yönlendirilir ve sohbette "Tamam, yönü değiştiriyorum." denir. Onay beklenirken "onayla"/"reddet", çalışırken "dur"/"duraklat"/"devam et" sözcükleri yönetim komutlarıdır.
+- **Açık durumlar:** Görev: `IDLE, UNDERSTANDING, PLANNING, EXECUTING, VERIFYING, PAUSED, COMPLETED, FAILED, CANCELLED`. Mikrofon: `OFF, REQUESTING_PERMISSION, STARTING, LISTENING, INTERRUPTED, ERROR`. İki makine birbirini tetiklemez.
 
 ## ORBIT yüzen düğme
 
@@ -27,7 +38,8 @@ Sürüm: **1.2.0** (versionCode 23)
 - Parmakla serbestçe taşınır, bırakılınca en yakın ekran kenarına tutunur; konum ve saydamlık kaydedilir. Servis kapatılınca `onUnbind`/`onDestroy` düğmeyi kaldırır.
 - Menüsünde yalnızca dört seçenek vardır: Saydamlık Ayarı, Mikrofon Aç/Kapat, Durdur, Çalıştır.
 
-Görev sırasında üstte HUD görünür: adım, eylem, SES/DUR; yüksek etkili adımlarda ONAYLA/REDDET.
+Görev sırasında üstte HUD görünür: doğal durum metni, SES/DUR; yüksek etkili adımlarda ONAYLA/REDDET. Numarlı adım gösterilmez.
+- Balon simgesi düz harf değil, özgün ANON SKY işaretidir: eğik yörünge, hilal gövde, yörüngedeki gezegen ve yıldız noktası. Aktif durumda beyaz, pasif durumda gri çizilir; menüde mikrofının gerçek durumu (AÇIK / KAPALI / KESİLDİ / HATA) küçük etiketle görünür.
 
 ## Depolama erişimi
 

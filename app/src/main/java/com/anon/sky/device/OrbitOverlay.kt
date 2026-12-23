@@ -22,8 +22,12 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.content.res.ColorStateList
 import android.widget.TextView
+import com.anon.sky.core.MicrophoneState
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** State shown by the live on-screen task HUD while ORBIT executes a task. */
 data class OrbitHudState(
@@ -135,10 +139,12 @@ internal class OrbitOverlay(
     private val density = appContext.resources.displayMetrics.density
     private val buttonSize = dp(64)
     private val menuWidth = dp(232)
-    private var buttonView: TextView? = null
+    private var buttonView: View? = null
     private var menuView: View? = null
     private var menuOpen = false
     private var micEnabled = false
+    private var micBadge = "KAPALI"
+    private var bubbleActive = false
     private var opacity = prefs.getInt("opacity", 88).coerceIn(30, 100)
     private var x = prefs.getInt("x", Int.MIN_VALUE)
     private var y = prefs.getInt("y", -1)
@@ -208,17 +214,9 @@ internal class OrbitOverlay(
         if (x < 0) x = (screenWidth - buttonSize - dp(8)).coerceAtLeast(0)
         x = clampX(x)
         y = clampY(if (y < 0) dp(180) else y)
-        val created = withBackend<TextView> { backend ->
-            val button = TextView(backend.context).apply {
-                text = "A"
-                textSize = 25f
-                gravity = Gravity.CENTER
-                setTextColor(0xFFBDE7FF.toInt())
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0xEE101722.toInt())
-                    setStroke(dp(2), 0xFF398DCA.toInt())
-                }
+        val created = withBackend<View> { backend ->
+            val button = OrbitBubbleView(backend.context).apply {
+                setActive(bubbleActive)
                 elevation = dp(12).toFloat()
                 alpha = opacity / 100f
                 contentDescription = "ANON SKY ORBIT"
@@ -269,9 +267,25 @@ internal class OrbitOverlay(
         prefs.edit().putInt("x", x).putInt("y", y).apply()
     }
 
-    fun setMicEnabled(enabled: Boolean) {
-        micEnabled = enabled
+    /** Reflects the real persistent microphone session in the menu (AÇIK / KAPALI / KESİLDİ / HATA). */
+    fun setMicState(state: MicrophoneState) {
+        micEnabled = state == MicrophoneState.STARTING || state == MicrophoneState.LISTENING || state == MicrophoneState.INTERRUPTED
+        micBadge = when (state) {
+            MicrophoneState.OFF -> "KAPALI"
+            MicrophoneState.REQUESTING_PERMISSION -> "İZİN"
+            MicrophoneState.STARTING -> "AÇILIYOR"
+            MicrophoneState.LISTENING -> "AÇIK"
+            MicrophoneState.INTERRUPTED -> "KESİLDİ"
+            MicrophoneState.ERROR -> "HATA"
+        }
         refreshMenu()
+    }
+
+    /** Active state = white treatment; passive state = subdued gray treatment. */
+    fun setActive(active: Boolean) {
+        if (bubbleActive == active) return
+        bubbleActive = active
+        (buttonView as? OrbitBubbleView)?.setActive(active)
     }
 
     fun applyOpacity(percent: Int) {
@@ -348,8 +362,8 @@ internal class OrbitOverlay(
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(22).toFloat()
-                setColor(0xF20C1626.toInt())
-                setStroke(dp(1), 0xFF2F6C9E.toInt())
+                setColor(0xF2111111.toInt())
+                setStroke(dp(1), 0xFF333333.toInt())
             }
             elevation = dp(14).toFloat()
         }
@@ -361,7 +375,7 @@ internal class OrbitOverlay(
         val dot = TextView(viewContext).apply {
             text = "●"
             textSize = 11f
-            setTextColor(0xFF38B8FF.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
         }
         val texts = LinearLayout(viewContext).apply {
             orientation = LinearLayout.VERTICAL
@@ -369,7 +383,7 @@ internal class OrbitOverlay(
         }
         val title = TextView(viewContext).apply {
             textSize = 10f
-            setTextColor(0xFF83BFFF.toInt())
+            setTextColor(0xFFA0A0A0.toInt())
             setTypeface(typeface, Typeface.BOLD)
             letterSpacing = 0.08f
             maxLines = 1
@@ -377,19 +391,19 @@ internal class OrbitOverlay(
         }
         val detail = TextView(viewContext).apply {
             textSize = 13f
-            setTextColor(0xFFF4F7FC.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
         val transcript = TextView(viewContext).apply {
             textSize = 12f
-            setTextColor(0xFF9DD4FF.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
         val recent = TextView(viewContext).apply {
             textSize = 11f
-            setTextColor(0xFF9CB1CC.toInt())
+            setTextColor(0xFFA0A0A0.toInt())
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -423,7 +437,7 @@ internal class OrbitOverlay(
         }
         val approvalText = TextView(viewContext).apply {
             textSize = 12f
-            setTextColor(0xFFF4F7FC.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -479,15 +493,15 @@ internal class OrbitOverlay(
         hudApprovalText?.text = if (approval != null) "Onay: $approval" else ""
         hudDot?.setTextColor(
             when {
-                approval != null -> 0xFFFFD166.toInt()
-                state.listening -> 0xFFFFD166.toInt()
-                else -> 0xFF38B8FF.toInt()
+                approval != null -> 0xFFA0A0A0.toInt()
+                state.listening -> 0xFFA0A0A0.toInt()
+                else -> 0xFFFFFFFF.toInt()
             }
         )
+        // Natural live status only: no numbered step plan is shown in the UI.
         hudTitle?.text = when {
             approval != null -> "ORBIT · ONAY BEKLİYOR"
             state.listening -> "ORBIT · DİNLİYORUM"
-            state.maxSteps > 0 -> "ORBIT · ADIM ${state.step}/${state.maxSteps}"
             else -> "ORBIT"
         }
         hudDetail?.text = state.headline
@@ -497,7 +511,7 @@ internal class OrbitOverlay(
         } else ""
         hudTranscript?.text = transcriptText
         hudTranscript?.visibility = if (transcriptText.isBlank()) View.GONE else View.VISIBLE
-        hudTranscript?.setTextColor(if (state.transcript.isBlank()) 0xFF9CB1CC.toInt() else 0xFF9DD4FF.toInt())
+        hudTranscript?.setTextColor(if (state.transcript.isBlank()) 0xFFA0A0A0.toInt() else 0xFFFFFFFF.toInt())
         hudRecent?.text = state.recent
         hudRecent?.visibility = if (state.recent.isBlank()) View.GONE else View.VISIBLE
     }
@@ -510,31 +524,19 @@ internal class OrbitOverlay(
     ) = TextView(viewContext).apply {
         text = label
         textSize = 11f
-        setTextColor(
-            when {
-                danger -> 0xFFFFB4B4.toInt()
-                success -> 0xFFB9F6D0.toInt()
-                else -> 0xFFBDE7FF.toInt()
-            }
-        )
+        setTextColor(if (danger) 0xFFCCCCCC.toInt() else 0xFFFFFFFF.toInt())
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER
         setPadding(dp(10), dp(8), dp(10), dp(8))
         background = GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
-            setColor(
-                when {
-                    danger -> 0xFF3A1820.toInt()
-                    success -> 0xFF123B2A.toInt()
-                    else -> 0xFF123253.toInt()
-                }
-            )
+            setColor(if (success) 0xFF222222.toInt() else 0xFF1A1A1A.toInt())
             setStroke(
                 dp(1),
                 when {
-                    danger -> 0xFF8A3A48.toInt()
-                    success -> 0xFF2E8B5F.toInt()
-                    else -> 0xFF2F6C9E.toInt()
+                    danger -> 0xFF555555.toInt()
+                    success -> 0xFFFFFFFF.toInt()
+                    else -> 0xFF444444.toInt()
                 }
             )
         }
@@ -584,20 +586,20 @@ internal class OrbitOverlay(
 
     private inner class TargetHighlightView(context: Context) : View(context) {
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x3338B8FF
+            color = 0x22FFFFFF
             style = Paint.Style.FILL
         }
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF38B8FF.toInt()
+            color = 0xFFFFFFFF.toInt()
             style = Paint.Style.STROKE
             strokeWidth = dp(3).toFloat()
         }
         private val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xF00C1626.toInt()
+            color = 0xF0111111.toInt()
             style = Paint.Style.FILL
         }
         private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFF4F7FC.toInt()
+            color = 0xFFFFFFFF.toInt()
             textSize = android.util.TypedValue.applyDimension(
                 android.util.TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics
             )
@@ -654,8 +656,8 @@ internal class OrbitOverlay(
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
-                setColor(0xF018202C.toInt())
-                setStroke(dp(1), 0xFF284968.toInt())
+                setColor(0xF2181818.toInt())
+                setStroke(dp(1), 0xFF333333.toInt())
             }
             elevation = dp(16).toFloat()
         }
@@ -663,6 +665,10 @@ internal class OrbitOverlay(
         val slider = SeekBar(viewContext).apply {
             max = 70
             progress = opacity - 30
+            // Monochrome slider: the platform theme accent would otherwise be colored.
+            progressTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            progressBackgroundTintList = ColorStateList.valueOf(0xFF444444.toInt())
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
@@ -677,8 +683,8 @@ internal class OrbitOverlay(
             })
         }
         menu.addView(slider, LinearLayout.LayoutParams(-1, dp(36)))
-        menu.addView(menuAction(if (micEnabled) "Mikrofon: Açık" else "Mikrofon Aç/Kapat") {
-            // The service flips its armed flag and calls setMicEnabled(), which refreshes this menu.
+        menu.addView(menuAction("Mikrofon Aç/Kapat", badge = micBadge) {
+            // The service toggles the persistent microphone session and calls setMicState(), which refreshes this menu.
             onMicToggle()
         })
         menu.addView(menuAction("Durdur") {
@@ -711,17 +717,34 @@ internal class OrbitOverlay(
         }
     }
 
-    private fun menuAction(label: String, action: (() -> Unit)? = null) =
-        TextView(viewContext).apply {
-            text = label
-            textSize = 14f
-            setTextColor(0xFFF1F6FC.toInt())
+    private fun menuAction(label: String, badge: String? = null, action: (() -> Unit)? = null): View {
+        val row = LinearLayout(viewContext).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), 0, dp(10), 0)
-            minHeight = dp(42)
+            minimumHeight = dp(44)
             isClickable = true
             setOnClickListener { action?.invoke() }
         }
+        val title = TextView(viewContext).apply {
+            text = label
+            textSize = 14f
+            setTextColor(0xFFFFFFFF.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (!badge.isNullOrBlank()) {
+            val state = TextView(viewContext).apply {
+                text = badge
+                textSize = 10f
+                setTextColor(0xFFA0A0A0.toInt())
+                setTypeface(typeface, Typeface.BOLD)
+                letterSpacing = 0.08f
+            }
+            row.addView(state, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        return row
+    }
 
     private fun refreshMenu() {
         if (menuOpen) {
@@ -793,6 +816,80 @@ internal class OrbitOverlay(
                 }
             }
             return false
+        }
+    }
+
+    /**
+     * Original ANON SKY mark on the floating bubble: a crescent sky body on a tilted orbit,
+     * a planet on the trail and a star point. White when active, subdued gray when passive.
+     */
+    private inner class OrbitBubbleView(context: Context) : View(context) {
+        private var active = false
+        private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF0D0D0D.toInt()
+            style = Paint.Style.FILL
+        }
+        private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF0D0D0D.toInt()
+            style = Paint.Style.FILL
+        }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat()
+        }
+        private val orbitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat() * 0.75f
+        }
+        private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+
+        fun setActive(value: Boolean) {
+            if (active == value) return
+            active = value
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val cx = w / 2f
+            val cy = h / 2f
+            val r = minOf(w, h) / 2f - dp(3)
+            if (r <= 0f) return
+
+            canvas.drawCircle(cx, cy, r, bodyPaint)
+            val ink = if (active) 0xFFFFFFFF.toInt() else 0xFF7A7A7A.toInt()
+            ringPaint.color = if (active) 0xFFFFFFFF.toInt() else 0xFF555555.toInt()
+            canvas.drawCircle(cx, cy, r, ringPaint)
+
+            // Orbit trail behind the sky body.
+            orbitPaint.color = if (active) 0xCCFFFFFF.toInt() else 0x997A7A7A.toInt()
+            val tilt = -24f
+            val orbitRect = RectF(cx - r * 0.64f, cy - r * 0.34f, cx + r * 0.64f, cy + r * 0.34f)
+            canvas.save()
+            canvas.rotate(tilt, cx, cy)
+            canvas.drawArc(orbitRect, 20f, 200f, false, orbitPaint)
+            canvas.restore()
+
+            // Crescent sky body.
+            markPaint.color = ink
+            canvas.drawCircle(cx - r * 0.03f, cy + r * 0.03f, r * 0.31f, markPaint)
+            canvas.drawCircle(cx + r * 0.10f, cy - r * 0.10f, r * 0.27f, cutPaint)
+
+            // Planet on the orbit trail.
+            val orbitAngle = Math.toRadians(38.0)
+            val ex = r * 0.64f * cos(orbitAngle).toFloat()
+            val ey = r * 0.34f * sin(orbitAngle).toFloat()
+            val rot = Math.toRadians(tilt.toDouble())
+            val px = cx + (ex * cos(rot) - ey * sin(rot)).toFloat()
+            val py = cy + (ex * sin(rot) + ey * cos(rot)).toFloat()
+            canvas.drawCircle(px, py, r * 0.075f, markPaint)
+
+            // Star point.
+            canvas.drawCircle(cx - r * 0.42f, cy - r * 0.42f, r * 0.05f, markPaint)
         }
     }
 

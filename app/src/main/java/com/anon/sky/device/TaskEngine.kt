@@ -13,6 +13,7 @@ import com.anon.sky.core.AgentStep
 import com.anon.sky.core.BrainResult
 import com.anon.sky.core.LiveTaskState
 import com.anon.sky.core.TaskHistoryStore
+import com.anon.sky.core.TaskPhase
 import com.anon.sky.files.LocalPreviewServer
 import com.anon.sky.files.WorkspaceStore
 import kotlinx.coroutines.CancellableContinuation
@@ -49,7 +50,12 @@ class TaskEngine(
     private val onState: (LiveTaskState?) -> Unit,
     private val onFlash: (Rect, String) -> Unit,
     private val onClearHighlight: () -> Unit,
-    private val speak: (String, String?) -> Unit
+    /** Live natural-language status of the running task (streaming bubble). */
+    private val onProgress: (String?) -> Unit,
+    /** Final written reply of a finished task (text only; the app never speaks). */
+    private val onReply: (String) -> Unit,
+    /** Explicit task state changes. Independent from the microphone session. */
+    private val onPhase: (TaskPhase) -> Unit
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs = context.applicationContext
@@ -64,6 +70,12 @@ class TaskEngine(
     private var currentHistory: List<String> = emptyList()
     private var currentArtifacts: Map<String, String> = emptyMap()
     private var completedTurns = 0
+
+    private var phase = TaskPhase.IDLE
+    private fun setPhase(value: TaskPhase) {
+        phase = value
+        onPhase(value)
+    }
 
     private var hudStep = 0
     private var hudHeadline = ""
@@ -84,7 +96,10 @@ class TaskEngine(
     val isPaused: Boolean get() = !running && !prefs.getString("task", null).isNullOrBlank()
     fun hasPendingApproval(): Boolean = approvalContinuation?.isActive == true
 
-    /** Starts a new task. If another task runs, the new utterance redirects it (live voice steering). */
+    /**
+     * Starts a new task. If another task runs, the new utterance redirects it (live voice steering);
+     * the new command is accepted and interpreted, never silently discarded.
+     */
     fun submit(transcript: String, language: String?): Boolean {
         val text = transcript.trim()
         if (text.isBlank()) return false
@@ -92,6 +107,7 @@ class TaskEngine(
         val previousTask = if (wasRunning) currentTask else ""
         val previousHistory = if (wasRunning) currentHistory.takeLast(8) else emptyList()
         val previousArtifacts = if (wasRunning) currentArtifacts else emptyMap()
+        if (wasRunning) onReply("Tamam, yönü değiştiriyorum.")
         startTask(
             text, language, previousTask, previousHistory,
             isRedirect = wasRunning, restoredArtifacts = previousArtifacts
@@ -111,13 +127,17 @@ class TaskEngine(
         running = false
         clearPaused()
         resetHud()
+        onProgress(null)
         onHud(null)
         onState(null)
         onClearHighlight()
+        setPhase(TaskPhase.CANCELLED)
         if (wasRunning) {
             history.append("Görev kullanıcı tarafından durduruldu.")
+            onReply("Görev durduruldu.")
         } else if (wasPaused) {
             history.append("Duraklatılan görev iptal edildi: " + pausedTask.take(160))
+            onReply("Duraklatılan görev iptal edildi.")
         }
         return true
     }
@@ -130,8 +150,10 @@ class TaskEngine(
         job = null
         running = false
         savePaused()
+        onProgress(null)
         onHud(null)
         onClearHighlight()
+        setPhase(TaskPhase.PAUSED)
         onState(
             LiveTaskState(
                 running = false,
@@ -145,7 +167,7 @@ class TaskEngine(
             )
         )
         history.append("Görev duraklatıldı: " + currentTask.take(200))
-        speak("Görev duraklatıldı. Devam etmek için devam et de.", currentLanguage)
+        onReply("Görev duraklatıldı. Devam etmek için \"devam et\" de.")
         return true
     }
 
@@ -157,7 +179,6 @@ class TaskEngine(
         val restoredArtifacts = parseArtifacts(prefs.getString("artifacts", null))
         val savedStep = prefs.getInt("step", 0).coerceIn(0, MAX_TURNS - 1)
         history.append("Görev devam ettirildi: " + task.take(200))
-        speak("Devam ediyorum.", language)
         startTask(
             task, language, "", previousHistory,
             isRedirect = false, resumed = true, restoredArtifacts = restoredArtifacts, startTurn = savedStep
@@ -195,6 +216,7 @@ class TaskEngine(
         job = null
         running = false
         resetHud()
+        onProgress(null)
         onHud(null)
         onClearHighlight()
         scope.cancel()
@@ -219,6 +241,7 @@ class TaskEngine(
         job?.cancel()
         clearPaused()
         running = true
+        setPhase(TaskPhase.UNDERSTANDING)
         currentTask = transcript
         currentLanguage = language
         currentLiveMode = detectLiveMode(transcript)
@@ -232,8 +255,8 @@ class TaskEngine(
         hudTranscript = ""
         hudHeadline = when {
             resumed -> "Göreve devam ediliyor…"
-            isRedirect -> "Görev yönlendirildi"
-            currentLiveMode -> "Canlı mod · gerçek uygulamalarla görünür çalışma"
+            isRedirect -> "Görev yönlendirildi, yeni komut uygulanıyor…"
+            currentLiveMode -> "Canlı mod: gerçek uygulamalarla görünür çalışıyorum…"
             else -> "Hazırlanıyor…"
         }
         hudDetail = if (workspace.isConnected()) {
@@ -254,13 +277,15 @@ class TaskEngine(
             } catch (error: Exception) {
                 if (sequence == myId) {
                     val message = "Görev beklenmeyen bir hatayla durdu: " + (error.message ?: "bilinmeyen hata").take(140)
-                    speak(message, currentLanguage)
+                    setPhase(TaskPhase.FAILED)
+                    onReply(message)
                     history.append(message)
                 }
             } finally {
                 if (sequence == myId) {
                     job = null
                     clearApproval()
+                    onProgress(null)
                     if (running) {
                         running = false
                         clearPaused()
@@ -291,7 +316,6 @@ class TaskEngine(
                 else -> "Görev başlatıldı: "
             } + transcript.take(300)
         )
-        if (isRedirect) speak("Tamam, yönü değiştiriyorum.", language)
         val actionHistory = mutableListOf<String>()
         if (currentLiveMode) {
             actionHistory += "ÇALIŞMA DÖNGÜSÜ: GÖZLE → ANLA → PLANLA → UYGULA → DOĞRULA. CANLI MOD AÇIK: kullanıcı işlemleri gerçek uygulamalarda görür."
@@ -308,8 +332,9 @@ class TaskEngine(
         val codeLanguage = detectCodeLanguage(transcript)
         val reuseRestored = restoredArtifacts.isNotEmpty() && (resumed || codeLanguage == null)
         if (codeLanguage != null && !reuseRestored) {
+            setPhase(TaskPhase.PLANNING)
             setHud(
-                headline = if (currentLiveMode) "Canlı mod · kaynak kod hazırlanıyor…" else "Kod ajanı kaynak dosyaları hazırlıyor…",
+                headline = if (currentLiveMode) "Canlı mod: kaynak kod hazırlanıyor…" else "Kaynak kod hazırlanıyor…",
                 detail = if (currentLiveMode) "Hazırlanan kod birazdan gerçek editörde görünür şekilde yazılacak" else "Bu işlem birkaç saniye sürebilir",
                 step = startTurn + 1
             )
@@ -320,7 +345,8 @@ class TaskEngine(
                 throw cancelled
             } catch (error: Exception) {
                 val message = "Kod üretimi tamamlanamadı: " + (error.message ?: "bilinmeyen hata")
-                speak(message, language)
+                setPhase(TaskPhase.FAILED)
+                onReply(message)
                 history.append("Görev durdu: " + message.take(200))
                 return
             }
@@ -329,7 +355,7 @@ class TaskEngine(
             currentArtifacts = project.files.associate { it.fileName.lowercase() to it.code }
             history.append("Kod ajanı hazırladı: " + project.files.joinToString(", ") { it.fileName })
             setHud(
-                headline = (if (currentLiveMode) "Kod hazır (canlı yazılacak): " else "Kod hazır: ") +
+                headline = (if (currentLiveMode) "Kod hazır, gerçek editörde yazılacak: " else "Kod hazır: ") +
                     project.files.joinToString(", ") { it.fileName }.take(80),
                 detail = project.summary.take(140),
                 step = startTurn + 1
@@ -350,11 +376,12 @@ class TaskEngine(
             currentCoroutineContext().ensureActive()
             val stepNumber = turn + 1
             // GÖZLE → ANLA → PLANLA: real accessibility tree + optional frame/OCR, then one AI decision.
+            setPhase(TaskPhase.UNDERSTANDING)
             setHud(
-                headline = "GÖZLE → PLANLA · ekran okunuyor…",
+                headline = "Ekranı inceliyorum…",
                 detail = when {
                     observation.errors.isNotEmpty() -> "Ekranda hata mesajı var"
-                    currentLiveMode -> "Canlı mod · gerçek uygulama ekranı"
+                    currentLiveMode -> "Canlı mod: gerçek uygulama ekranı"
                     else -> ""
                 },
                 step = stepNumber
@@ -379,12 +406,15 @@ class TaskEngine(
             currentCoroutineContext().ensureActive()
             when (result) {
                 BrainResult.NotConfigured -> {
-                    speak("Seçili AI sağlayıcısının API anahtarı kayıtlı değil. AI Ayarları'ndan anahtarını kaydet.", language)
+                    val message = "Seçili AI sağlayıcısının API anahtarı kayıtlı değil. AI Ayarları'ndan anahtarını kaydet."
+                    setPhase(TaskPhase.FAILED)
+                    onReply(message)
                     history.append("Görev durdu: API anahtarı kayıtlı değil.")
                     return
                 }
                 is BrainResult.Failure -> {
-                    speak(result.message, language)
+                    setPhase(TaskPhase.FAILED)
+                    onReply(result.message)
                     history.append("Görev durdu: " + result.message.take(200))
                     return
                 }
@@ -393,12 +423,13 @@ class TaskEngine(
                     val step = plan.steps.firstOrNull()
                     if (step == null || step.action == AgentAction.NONE) {
                         val reply = plan.reply.ifBlank { "Görev tamamlandı." }
+                        setPhase(TaskPhase.COMPLETED)
                         setHud(headline = "Görev tamamlandı", detail = reply.take(160), step = stepNumber)
                         history.append("Görev tamamlandı: " + reply.take(240))
-                        speak(reply, plan.language)
-                        delay(1600L)
+                        onReply(reply)
                         return
                     }
+                    setPhase(TaskPhase.PLANNING)
                     val safeStep = AgentSafetyPolicy.sanitizeStep(step)
 
                     // High-impact steps pause and wait for explicit user approval on the HUD.
@@ -429,8 +460,9 @@ class TaskEngine(
 
                     val actionLabel = describeAction(safeStep)
                     // UYGULA: one real action through UiActions, the storage engine or GitHub.
+                    setPhase(TaskPhase.EXECUTING)
                     setHud(
-                        headline = "UYGULA · $actionLabel",
+                        headline = "Uyguluyorum: $actionLabel",
                         detail = safeStep.description.take(140),
                         step = stepNumber,
                         recent = actionHistory.lastOrNull().orEmpty()
@@ -450,8 +482,9 @@ class TaskEngine(
                     completedTurns = stepNumber
                     saveCheckpoint(stepNumber)
                     // DOĞRULA: read the real screen again after the action settles.
+                    setPhase(TaskPhase.VERIFYING)
                     setHud(
-                        headline = "DOĞRULA · $actionLabel",
+                        headline = "Sonucu doğruluyorum…",
                         detail = resultText.replace('\n', ' ').take(140),
                         step = stepNumber,
                         recent = "Son: $actionLabel"
@@ -461,7 +494,8 @@ class TaskEngine(
                             resultText.replace('\n', ' ').take(160)
                     )
                     if (execution.fatal) {
-                        speak(resultText, language)
+                        setPhase(TaskPhase.FAILED)
+                        onReply(resultText)
                         history.append("Görev durdu: " + resultText.replace('\n', ' ').take(180))
                         return
                     }
@@ -480,11 +514,11 @@ class TaskEngine(
                 }
             }
         }
-        val limitReply = "Adım sınırına ulaştım. İstersen devam et diyebilirsin."
-        setHud(headline = "Adım sınırı", detail = limitReply, step = MAX_TURNS)
-        speak(limitReply, language)
+        val limitReply = "Bu görev için adım sınırına ulaştım. İstersen devam et diyebilirsin."
+        setPhase(TaskPhase.FAILED)
+        setHud(headline = "Adım sınırına ulaşıldı", detail = limitReply, step = MAX_TURNS)
+        onReply(limitReply)
         history.append("Görev adım sınırına ulaştı.")
-        delay(1400L)
     }
 
     /** Waits for Android window/content-change events instead of a fixed sleep. */
@@ -835,8 +869,11 @@ class TaskEngine(
         if (!running) {
             onState(null)
             onHud(null)
+            onProgress(null)
             return
         }
+        val streamText = if (hudDetail.isBlank()) hudHeadline else hudHeadline + "\n" + hudDetail.take(160)
+        onProgress(if (hudListening && hudTranscript.isNotBlank()) streamText + "\n“" + hudTranscript + "”" else streamText)
         onState(
             LiveTaskState(
                 running = true,

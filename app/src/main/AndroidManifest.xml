@@ -39,7 +39,7 @@
         android:label="ANON SKY"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/SkyAppTheme">
 
         <activity
             android:name=".MainActivity"

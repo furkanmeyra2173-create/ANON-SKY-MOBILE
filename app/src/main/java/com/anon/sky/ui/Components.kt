@@ -48,7 +48,7 @@ fun SkyCard(
 }
 
 @Composable
-fun Overline(text: String, color: Color = SkyCyan) {
+fun Overline(text: String, color: Color = SkyMuted) {
     Text(
         text = text.uppercase(),
         color = color,
@@ -77,7 +77,7 @@ fun StatusPill(text: String, color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun InfoBox(title: String, text: String, titleColor: Color = SkyCyan) {
+fun InfoBox(title: String, text: String, titleColor: Color = SkyMuted) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = SkySurfaceLow,
@@ -133,13 +133,13 @@ fun MenuTile(icon: ImageVector, title: String, subtitle: String, onClick: () -> 
                     .border(1.dp, SkyBorder.copy(alpha = 0.7f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = SkyCyan, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = SkyMuted, modifier = Modifier.size(20.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, color = SkyText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, color = SkyMuted, fontSize = 11.sp)
             }
-            Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null, tint = SkyMuted)
+            Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null, tint = SkyDim)
         }
     }
 }

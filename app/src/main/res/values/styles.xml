@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Monochrome window chrome: black background, light system bar icons on dark surfaces. -->
+    <style name="SkyAppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF050505</item>
+        <item name="android:colorBackground">#FF050505</item>
+        <item name="android:statusBarColor">#FF050505</item>
+        <item name="android:navigationBarColor">#FF050505</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#FFFFFFFF</item>
+    </style>
+</resources>

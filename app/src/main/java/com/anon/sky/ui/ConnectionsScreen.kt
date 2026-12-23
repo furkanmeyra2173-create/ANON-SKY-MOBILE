@@ -98,7 +98,7 @@ fun ConnectionsScreen(onBack: () -> Unit) {
             Overline("GITHUB")
             Text(
                 if (githubConnected) "Bağlı · token Android Keystore'da şifreli." else "Bağlı değil.",
-                color = if (githubConnected) SkyGreen else SkyMuted,
+                color = if (githubConnected) SkyOk else SkyMuted,
                 fontSize = 12.sp
             )
             OutlinedTextField(
@@ -146,7 +146,7 @@ fun ConnectionsScreen(onBack: () -> Unit) {
                 ) { Text("Kaldır") }
             }
             if (githubStatus.isNotBlank()) {
-                Text(githubStatus, color = SkyCyan, fontSize = 12.sp)
+                Text(githubStatus, color = SkyAccent, fontSize = 12.sp)
             }
             InfoBox(
                 "YETKİLER",
@@ -164,7 +164,7 @@ fun ConnectionsScreen(onBack: () -> Unit) {
                     android.os.Build.VERSION.SDK_INT >= 30 -> "Tüm dosyalara erişim: KAPALI"
                     else -> "Depolama izni: KAPALI"
                 },
-                color = if (sharedAccess) SkyGreen else SkyAmber,
+                color = if (sharedAccess) SkyOk else SkyWarn,
                 fontSize = 13.sp
             )
             Text(
@@ -240,7 +240,7 @@ fun ConnectionsScreen(onBack: () -> Unit) {
                 ) { Text("Tümünü Kaldır") }
             }
             if (storageStatus.isNotBlank()) {
-                Text(storageStatus, color = SkyCyan, fontSize = 12.sp)
+                Text(storageStatus, color = SkyAccent, fontSize = 12.sp)
             }
             InfoBox(
                 "DOSYA MOTORU",
@@ -273,7 +273,7 @@ private fun TreeRow(tree: StorageTree, onRemove: () -> Unit) {
             Text(tree.alias, color = SkyText, fontSize = 14.sp)
             Text(
                 if (tree.available) "Kalıcı erişim açık" else "Erişim kayboldu — kaldırıp yeniden ekle",
-                color = if (tree.available) SkyGreen else SkyAmber,
+                color = if (tree.available) SkyOk else SkyWarn,
                 fontSize = 11.sp
             )
         }

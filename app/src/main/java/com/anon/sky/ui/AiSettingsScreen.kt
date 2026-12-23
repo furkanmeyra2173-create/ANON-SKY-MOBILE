@@ -75,8 +75,8 @@ fun AiSettingsScreen(onBack: () -> Unit) {
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    color = if (selected) Color(0xFF123253) else SkySurfaceLow,
-                    border = BorderStroke(1.dp, if (selected) SkyCyan else SkyBorder.copy(alpha = 0.6f))
+                    color = if (selected) SkySurfaceHigh else SkySurfaceLow,
+                    border = BorderStroke(1.dp, if (selected) SkyAccent else SkyBorder.copy(alpha = 0.6f))
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -92,7 +92,7 @@ fun AiSettingsScreen(onBack: () -> Unit) {
                                 fontSize = 11.sp
                             )
                         }
-                        if (selected) Text("SEÇİLİ", color = SkyCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        if (selected) Text("SEÇİLİ", color = SkyAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -102,7 +102,7 @@ fun AiSettingsScreen(onBack: () -> Unit) {
             Overline("API ANAHTARI · ${provider.title.uppercase()}")
             Text(
                 if (hasKey) "Anahtar kayıtlı (Android Keystore ile şifreli)." else "Bu sağlayıcı için kayıtlı anahtar yok.",
-                color = if (hasKey) SkyGreen else SkyMuted,
+                color = if (hasKey) SkyOk else SkyMuted,
                 fontSize = 12.sp
             )
             OutlinedTextField(

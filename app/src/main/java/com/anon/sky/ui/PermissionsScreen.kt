@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.anon.sky.core.label
 import com.anon.sky.device.AccessibilityRuntime
 import com.anon.sky.device.RootEngine
 import com.anon.sky.device.ScreenCaptureService
@@ -54,6 +55,8 @@ fun PermissionsScreen(onBack: () -> Unit) {
 
     var connected by remember { mutableStateOf(AccessibilityRuntime.isConnected) }
     val orbitVisible by AccessibilityRuntime.orbitVisible.collectAsState()
+    val micState by AccessibilityRuntime.microphoneState.collectAsState()
+    val micSessionDetail by AccessibilityRuntime.microphoneDetail.collectAsState()
     var orbitStatus by remember { mutableStateOf("") }
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var visionActive by remember { mutableStateOf(AccessibilityRuntime.isVisionActive) }
@@ -142,7 +145,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             Overline("ERİŞİLEBİLİRLİK SERVİSİ")
             Text(
                 if (connected) "Bağlı · ORBIT ekranı okuyabilir ve dokunabilir." else "Bağlı değil.",
-                color = if (connected) SkyGreen else SkyAmber,
+                color = if (connected) SkyOk else SkyWarn,
                 fontSize = 13.sp
             )
             OutlinedButton(onClick = {
@@ -167,8 +170,8 @@ fun PermissionsScreen(onBack: () -> Unit) {
                     else -> "Kapalı · ana ekrandaki ORBIT CORE düğmesiyle aç."
                 },
                 color = when {
-                    !connected -> SkyAmber
-                    orbitVisible -> SkyGreen
+                    !connected -> SkyWarn
+                    orbitVisible -> SkyOk
                     else -> SkyMuted
                 },
                 fontSize = 13.sp
@@ -209,7 +212,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 }
             }
             if (orbitStatus.isNotBlank()) {
-                Text(orbitStatus, color = SkyCyan, fontSize = 12.sp)
+                Text(orbitStatus, color = SkyAccent, fontSize = 12.sp)
             }
             Text(
                 "Düğme TYPE_ACCESSIBILITY_OVERLAY katmanıyla eklenir; bu yüzden ayrı bir izin gerekmez. Eklenemezse ve katman izni verilmişse TYPE_APPLICATION_OVERLAY denenir. Parmakla taşınır, bırakınca en yakın ekran kenarına tutunur; saydamlığı Ayarlar ekranından veya düğme menüsünden değişir.",
@@ -228,7 +231,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                     Build.VERSION.SDK_INT >= 30 -> "Tüm dosyalara erişim kapalı."
                     else -> "Depolama izni verilmedi."
                 },
-                color = if (hasShared) SkyGreen else SkyAmber,
+                color = if (hasShared) SkyOk else SkyWarn,
                 fontSize = 13.sp
             )
             Text(
@@ -264,7 +267,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 lineHeight = 18.sp
             )
             if (storageStatus.isNotBlank()) {
-                Text(storageStatus, color = SkyCyan, fontSize = 12.sp)
+                Text(storageStatus, color = SkyAccent, fontSize = 12.sp)
             }
             Text(
                 "Android 11–16'da bu izin özel uygulama erişimidir: Ayarlar'da 'Kullanılabilir tüm dosyalar' anahtarıdır ve Environment.isExternalStorageManager() ile denetlenir. Google Play bu izni kısıtlar; doğrudan kurulan APK'da kullanıcı sistem ayarından verir. Android/data, Android/obb ve Android/sandbox korumalı uygulama verileridir; uygulama bu alanlara erişmez.",
@@ -278,13 +281,22 @@ fun PermissionsScreen(onBack: () -> Unit) {
             Overline("MİKROFON")
             Text(
                 if (micGranted) "İzin verildi." else "İzin verilmedi.",
-                color = if (micGranted) SkyGreen else SkyAmber,
+                color = if (micGranted) SkyOk else SkyWarn,
                 fontSize = 13.sp
             )
             if (!micGranted) {
                 OutlinedButton(onClick = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }) { Text("Mikrofon İzni Ver") }
             }
-            Text("Sesli komutlar için gerekir. Yüzen menüdeki Mikrofon Aç/Kapat ile dinleme ayrıca kontrol edilir.", color = SkyMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            Text(
+                "Mikrofon oturumu: ${micState.label()}. Oturum görevden bağımsızdır; görev bitince kapanmaz, yalnızca Mikrofon Aç/Kapat ile veya izin kaldırılınca kapanır.",
+                color = SkyText,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            if (micSessionDetail.isNotBlank()) {
+                Text(micSessionDetail, color = SkyMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            }
+            Text("Sesli komutlar için gerekir. Mikrofon dinlemeye başladığında Android'in durum göstergesi görünür; gizli kayıt yapılmaz.", color = SkyMuted, fontSize = 12.sp, lineHeight = 18.sp)
         }
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -292,7 +304,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 Overline("BİLDİRİM")
                 Text(
                     if (notifGranted) "İzin verildi." else "İzin verilmedi.",
-                    color = if (notifGranted) SkyGreen else SkyAmber,
+                    color = if (notifGranted) SkyOk else SkyWarn,
                     fontSize = 13.sp
                 )
                 if (!notifGranted) {
@@ -306,7 +318,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             Overline("EKRAN PAYLAŞIMI (İSTEĞE BAĞLI)")
             Text(
                 if (visionActive) "Açık · ekran kareleri yalnızca AI isteği için kullanılır." else "Kapalı.",
-                color = if (visionActive) SkyGreen else SkyMuted,
+                color = if (visionActive) SkyOk else SkyMuted,
                 fontSize = 13.sp
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -326,7 +338,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 }
             }
             if (visionStatus.isNotBlank()) {
-                Text(visionStatus, color = SkyCyan, fontSize = 12.sp)
+                Text(visionStatus, color = SkyAccent, fontSize = 12.sp)
             }
             Text(
                 "Açıkken her adımda cihaz içi OCR (ML Kit, Play Hizmetleri) ekrandaki yazıları okur; Gemini ve OpenAI ayrıca görsel kareyi görür. Grok görsel kullanmaz, OCR metnini kullanır. Kayıt yapılmaz. Play Hizmetleri yoksa OCR sessizce atlanır.",
@@ -340,7 +352,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             Overline("ROOT")
             Text(
                 rootStatus,
-                color = if (rootStatus.startsWith("Root erişimi var")) SkyGreen else SkyMuted,
+                color = if (rootStatus.startsWith("Root erişimi var")) SkyOk else SkyMuted,
                 fontSize = 13.sp
             )
             OutlinedButton(enabled = !rootBusy, onClick = { scope.launch { checkRoot() } }) {
@@ -361,7 +373,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 color = SkyText,
                 fontSize = 13.sp
             )
-            Text("ANON SKY v1.2.0", color = SkyMuted, fontSize = 12.sp)
+            Text("ANON SKY v1.3.0", color = SkyMuted, fontSize = 12.sp)
         }
     }
 }

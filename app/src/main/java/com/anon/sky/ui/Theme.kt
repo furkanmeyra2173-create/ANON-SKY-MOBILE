@@ -5,26 +5,28 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// Palette from the ANON SKY master specification.
-val SkyBg = Color(0xFF080D18)
-val SkyBottomBar = Color(0xFF0A1322)
-val SkySurface = Color(0xFF101C2E)
-val SkySurfaceHigh = Color(0xFF17283F)
-val SkySurfaceLow = Color(0xFF0B1525)
-val SkyBorder = Color(0xFF243E60)
-val SkyBlue = Color(0xFF168BFF)
-val SkyCyan = Color(0xFF38B8FF)
-val SkyText = Color(0xFFF4F7FC)
-val SkyMuted = Color(0xFFA9B8CC)
-val SkyGreen = Color(0xFF4ADE80)
-val SkyRed = Color(0xFFFF7085)
-val SkyAmber = Color(0xFFFFC857)
+// V3 design system: strict monochrome (black, white, gray only).
+val SkyBg = Color(0xFF050505)          // main background
+val SkyBottomBar = Color(0xFF050505)
+val SkySurface = Color(0xFF111111)     // main panels
+val SkySurfaceLow = Color(0xFF191919)  // cards
+val SkySurfaceHigh = Color(0xFF222222) // secondary surfaces
+val SkyBorder = Color(0xFF333333)
+val SkyText = Color(0xFFFFFFFF)        // primary text
+val SkyMuted = Color(0xFFA0A0A0)       // secondary text
+val SkyDim = Color(0xFF666666)         // passive text/icons
+
+// Semantic aliases. Every one of them resolves to white or a gray tone.
+val SkyAccent = Color(0xFFFFFFFF)      // active state / primary action
+val SkyOk = Color(0xFFFFFFFF)
+val SkyWarn = Color(0xFFA0A0A0)
+val SkyDanger = Color(0xFFCCCCCC)
 
 private val SkyColors = darkColorScheme(
-    primary = SkyBlue,
-    onPrimary = Color.White,
-    secondary = SkyCyan,
-    onSecondary = Color(0xFF04131F),
+    primary = SkyAccent,
+    onPrimary = Color(0xFF050505),
+    secondary = SkyMuted,
+    onSecondary = Color(0xFF050505),
     background = SkyBg,
     onBackground = SkyText,
     surface = SkySurface,
@@ -32,10 +34,21 @@ private val SkyColors = darkColorScheme(
     surfaceVariant = SkySurfaceHigh,
     onSurfaceVariant = SkyMuted,
     outline = SkyBorder,
-    error = SkyRed,
-    onError = Color.White,
-    primaryContainer = Color(0xFF123253),
-    onPrimaryContainer = Color(0xFFBDE7FF)
+    outlineVariant = SkyBorder,
+    surfaceTint = SkySurface,
+    surfaceBright = SkySurfaceHigh,
+    surfaceDim = SkyBg,
+    surfaceContainerLowest = SkyBg,
+    surfaceContainerLow = SkySurface,
+    surfaceContainer = SkySurface,
+    surfaceContainerHigh = SkySurfaceLow,
+    surfaceContainerHighest = SkySurfaceHigh,
+    inverseSurface = SkyText,
+    inverseOnSurface = SkyBg,
+    error = SkyDanger,
+    onError = Color(0xFF050505),
+    primaryContainer = SkySurfaceHigh,
+    onPrimaryContainer = SkyText
 )
 
 @Composable

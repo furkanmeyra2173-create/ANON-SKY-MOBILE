@@ -13,6 +13,8 @@ import android.speech.SpeechRecognizer
  *
  * Language detection/switching is requested from the device speech provider.
  * Actual language coverage depends on the installed recognition service and models.
+ * [onError] delivers both the readable message and the raw [SpeechRecognizer] error code so
+ * the microphone session can tell silence apart from real failures.
  */
 class VoiceAgentController(
     context: Context,
@@ -20,7 +22,7 @@ class VoiceAgentController(
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String, String?) -> Unit,
     private val onLanguageDetected: (String) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String, Int) -> Unit
 ) : RecognitionListener {
 
     private val appContext = context.applicationContext
@@ -32,10 +34,13 @@ class VoiceAgentController(
     val isAvailable: Boolean
         get() = SpeechRecognizer.isRecognitionAvailable(appContext)
 
+    val isListening: Boolean
+        get() = active
+
     fun startListening() {
         if (active) return
         if (!isAvailable) {
-            onError("No speech recognition service is available on this device.")
+            onError("Bu cihazda konuşma tanıma servisi yok.", SpeechRecognizer.ERROR_CLIENT)
             return
         }
         if (recognizer == null) {
@@ -60,7 +65,7 @@ class VoiceAgentController(
             active = true
         } catch (error: Exception) {
             active = false
-            onError(error.localizedMessage ?: "Could not start microphone.")
+            onError(error.localizedMessage ?: "Mikrofon başlatılamadı.", SpeechRecognizer.ERROR_CLIENT)
         }
     }
 
@@ -110,17 +115,17 @@ class VoiceAgentController(
         }
         onListeningChanged(false)
         val message = when (error) {
-            SpeechRecognizer.ERROR_AUDIO -> "Audio capture failed."
-            SpeechRecognizer.ERROR_CLIENT -> "Speech recognition could not start."
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
+            SpeechRecognizer.ERROR_AUDIO -> "Ses kaydı kesildi. Mikrofon başka bir uygulama veya arama tarafından kullanılıyor olabilir."
+            SpeechRecognizer.ERROR_CLIENT -> "Konuşma tanıma başlatılamadı."
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Mikrofon izni gerekli."
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                "The speech provider may require an internet connection."
-            SpeechRecognizer.ERROR_NO_MATCH -> "Speech was not understood. Please try again."
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech service is busy. Try again shortly."
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech was detected."
-            else -> "Speech recognition error ($error)."
+                "Konuşma servisi ağ bağlantısı istiyor olabilir."
+            SpeechRecognizer.ERROR_NO_MATCH -> "Konuşma anlaşılamadı."
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Konuşma servisi meşgul."
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Ses algılanmadı."
+            else -> "Konuşma tanıma hatası ($error)."
         }
-        onError(message)
+        onError(message, error)
     }
 
     override fun onResults(results: Bundle?) {
@@ -134,7 +139,7 @@ class VoiceAgentController(
         val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull()?.trim().orEmpty()
         if (best.isNotBlank()) onFinalResult(best, detectedLanguage)
-        else onError("No recognizable speech was detected.")
+        else onError("Konuşma anlaşılamadı.", SpeechRecognizer.ERROR_NO_MATCH)
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
